@@ -41,7 +41,7 @@ th,td{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left}
 </head>
 <body>
 <main>
-  <div class="top"><h1>Scanner frontal</h1><span class="mut">Muse 2 · version 5</span></div>
+  <div class="top"><h1>Scanner frontal</h1><span class="mut">Muse 2 · version 6</span></div>
 
   <div id="hud">
     <canvas id="cv"></canvas>
@@ -62,6 +62,7 @@ th,td{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left}
   <div class="row">
     <select id="selMode">
       <option value="lev">Lévitation : lève le point</option>
+      <option value="labo">Labo : 10 min pour trouver ce qui allume ton focus</option>
       <option value="lecture">Lecture : 40 min de lecture suivie en direct</option>
       <option value="deep">Deep work : une session pilotée par ton signal</option>
       <option value="etude">Tuteur d'étude : je surveille pendant que tu bosses</option>
@@ -361,9 +362,9 @@ const LINES = {
 
 // ---------- Séance ----------
 let session = null, audio = null;
-const DUR = { lev: [[3, '3 min'], [5, '5 min'], [10, '10 min']], deep: [[25, '25 min'], [40, '40 min'], [60, '1 h']], lecture: [[25, '25 min'], [40, '40 min'], [60, '1 h']], etude: [[25, '25 min'], [45, '45 min'], [90, '1 h 30']] };
+const DUR = { lev: [[3, '3 min'], [5, '5 min'], [10, '10 min']], deep: [[25, '25 min'], [40, '40 min'], [60, '1 h']], lecture: [[25, '25 min'], [40, '40 min'], [60, '1 h']], labo: [[10, '10 min']], etude: [[25, '25 min'], [45, '45 min'], [90, '1 h 30']] };
 function modeNow() { const v = el('selMode').value; return DUR[v] ? v : 'lev'; }
-function fillDur() { const m = modeNow(); el('selDur').innerHTML = DUR[m].map((d, i) => '<option value="' + d[0] + '"' + (i === 1 && m !== 'etude' ? ' selected' : '') + '>' + d[1] + '</option>').join(''); }
+function fillDur() { const m = modeNow(); el('selDur').innerHTML = DUR[m].map((d, i) => '<option value="' + d[0] + '"' + (i === 1 && m !== 'etude' && m !== 'labo' ? ' selected' : '') + '>' + d[1] + '</option>').join(''); }
 function startAudio() {
   try {
     const Ctx = window.AudioContext || window.webkitAudioContext; if (!Ctx) return;
@@ -403,12 +404,13 @@ function startSession() {
     clean: 0, total: 0, above: 0, st: {}, drops: 0, low: 0, inDrop: false, run: 0, bestRun: 0, laserT: 0, flash: 0,
     kind: mode === 'lecture' ? 'deep' : mode, reading: mode === 'lecture', pages: [], stalled: false, blink0: engine.blinks || 0,
     sub: mode === 'deep' ? 'ignite' : mode === 'lecture' ? 'work' : '', subT0: performance.now(), workT0: mode === 'lecture' ? performance.now() : 0, work: [], rebased: false, dropDelay: 8, alerts: [], roll: [], lastReset: -1e9, lastAdapt: performance.now(), resets: 0, stage: 0, bins: [], bin: { sum: 0, n: 0, tot: 0 } };
+  if (mode === 'labo') { session.kind = 'labo'; session.lab = makeLab(); session.dur = session.lab.steps.length * (LAB_REST + LAB_TASK) + 40; }
   PTP_MAX = mode === 'lecture' ? 220 : 150; el('btnPage').style.display = mode === 'lecture' ? 'block' : 'none'; el('btnPage').textContent = 'Page tournée';
   startAudio();
   try { if (navigator.wakeLock && navigator.wakeLock.request) navigator.wakeLock.request('screen').catch(() => {}); } catch (e) {}
   el('btnStart').disabled = true; el('btnStop').disabled = false; el('selMode').disabled = true; el('selDur').disabled = true;
   el('results').innerHTML = '<span class="mut">Séance en cours.</span>';
-  tutorSay(mode === 'lev' ? 'Lève le point au-dessus de la ligne avec ta pensée, et tiens-le. Calcul, détail fixé, question précise : cherche ce qui le fait monter.' : mode === 'lecture' ? 'Lecture. Ouvre ton livre et lis. Touche Page tournée à chaque page. Le son te suit, je parle seulement si tu décroches.' : mode === 'deep' ? 'Allumage. Fixe le point et lève-le au-dessus de la ligne, huit secondes. Ensuite tu travailles et le son te suit.' : 'Travaille. Pose le téléphone à côté. Je te préviens seulement si tu décroches.', true);
+  tutorSay(mode === 'lev' ? 'Lève le point au-dessus de la ligne avec ta pensée, et tiens-le. Calcul, détail fixé, question précise : cherche ce qui le fait monter.' : mode === 'labo' ? 'Labo. Huit techniques, cinquante secondes chacune. Garde le regard sur le point tout le long. Je mesure laquelle fait monter ton signal.' : mode === 'lecture' ? 'Lecture. Ouvre ton livre et lis. Touche Page tournée à chaque page. Le son te suit, je parle seulement si tu décroches.' : mode === 'deep' ? 'Allumage. Fixe le point et lève-le au-dessus de la ligne, huit secondes. Ensuite tu travailles et le son te suit.' : 'Travaille. Pose le téléphone à côté. Je te préviens seulement si tu décroches.', true);
 }
 function needHold(p) { return 8 + 4 * p; }
 function sessionTick() {
@@ -438,11 +440,48 @@ function sessionTick() {
   } else if (st === 'TENSION') { s.tens = (s.tens || 0) + dt; if (s.tens > 3) { if (tutorSay(pick(LINES.tense))) s.tens = 0; } }
   if (s.flash > 0) s.flash--;
   if (s.kind === 'deep') deepTick(s, dt, performance.now());
+  if (s.kind === 'labo') { labTick(s, performance.now()); if (!session) return; }
   const pos = Math.max(0.04, Math.min(0.96, 0.5 + engine.zs / 5));
   const guided = s.mode === 'lev' || s.sub === 'ignite' || s.sub === 'reset';
   setTone(pos, guided && engine.clean);
   setNoise(Math.max(0, Math.min(1, 0.5 + engine.zs / 3)), s.kind === 'deep' && s.sub === 'work');
   if (el_s >= s.dur) stopSession(false);
+}
+// Labo : compare des techniques, chacune mesurée contre le repos qui la précède.
+const LAB_REST = 20, LAB_TASK = 50;
+const LAB_STEPS = [
+  ['Regard fixe, esprit libre', 'Fixe le point. Ne fais rien d\'autre, laisse tes pensées passer.'],
+  ['Compte à rebours 100 à 0', 'Compte dans ta tête de cent à zéro, un chiffre par seconde.'],
+  ['Soustraire 7 depuis 300', 'Pars de trois cents et soustrais sept, encore et encore.'],
+  ['Souffle lent 4 / 6', 'Inspire sur quatre temps, expire sur six. Suis seulement ton souffle.'],
+  ['Statue', 'Immobilité totale. Refuse chaque envie de bouger, même la plus petite.'],
+  ['Visualiser un objet', 'Imagine une clé dans le moindre détail : métal, dents, reflets. Garde l\'image nette.'],
+  ['Alphabet à l\'envers', 'Récite l\'alphabet à l\'envers dans ta tête, de Z à A, puis recommence.'],
+  ['Compte avec consigne', 'Compte de cinquante à zéro et, à chaque chiffre, répète dans ta tête : je lis.']
+];
+function makeLab() {
+  const rest = LAB_STEPS.slice(1); for (let i = rest.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = rest[i]; rest[i] = rest[j]; rest[j] = t; }
+  return { steps: [LAB_STEPS[0]].concat(rest), i: -1, phase: 'rest', t0: performance.now(), acc: { sum: 0, n: 0, tot: 0 }, rest: { sum: 0, n: 0 }, results: [] };
+}
+function labTick(s, now) {
+  const L = s.lab, t = (now - L.t0) / 1000;
+  if (L.phase === 'rest') {
+    if (engine.clean && t > 8) { L.rest.sum += engine.zs; L.rest.n++; }
+    if (t >= LAB_REST) {
+      L.i++;
+      if (L.i >= L.steps.length) { stopSession(false); return; }
+      L.phase = 'task'; L.t0 = now; L.acc = { sum: 0, n: 0, tot: 0 }; chime(660);
+      tutorSay(L.steps[L.i][1], true);
+    }
+  } else {
+    if (t > 10) { L.acc.tot++; if (engine.clean) { L.acc.sum += engine.zs; L.acc.n++; } }
+    if (t >= LAB_TASK) {
+      const base = L.rest.n ? L.rest.sum / L.rest.n : 0;
+      L.results.push({ name: L.steps[L.i][0], score: L.acc.n >= 20 ? L.acc.sum / L.acc.n - base : null, usable: L.acc.tot ? Math.round(100 * L.acc.n / L.acc.tot) : 0 });
+      L.phase = 'rest'; L.t0 = now; L.rest = { sum: 0, n: 0 }; chime(440);
+      tutorSay(L.i + 1 < L.steps.length ? 'Relâche. Regard flou, ne fais rien.' : 'Terminé.', true);
+    }
+  }
 }
 // Deep work : allumage, travail suivi par le son, recharge seulement quand le signal le demande.
 function deepTick(s, dt, now) {
@@ -500,14 +539,26 @@ function stopSession(aborted) {
   const res = { date: new Date().toISOString(), mode: s.mode, min: Math.round((performance.now() - s.t0) / 6000) / 10, focus: cleanS ? Math.round(100 * foc / cleanS) : null,
     laser: cleanS ? Math.round(100 * (s.st['LASER'] || 0) / cleanS) : null, palier: s.palier, best: Math.round(s.best), bestRun: Math.round(s.bestRun), drops: s.drops,
     usable: s.total ? Math.round(100 * s.clean / s.total) : 0, demo: source === 'demo', aborted: !!aborted,
-    focusMin: Math.round(foc / 6) / 10, pages: s.pages.length, blinks: Math.max(0, (engine.blinks || 0) - s.blink0), resets: s.resets, bins: s.bins.slice(0, 200), delay: s.dropDelay };
+    lab: s.lab ? s.lab.results : null, focusMin: Math.round(foc / 6) / 10, pages: s.pages.length, blinks: Math.max(0, (engine.blinks || 0) - s.blink0), resets: s.resets, bins: s.bins.slice(0, 200), delay: s.dropDelay };
   renderResults(res);
   if (cleanS > 30) { saveHistory(res); renderHistory(); }
+  if (s.kind === 'labo') { const ok = res.lab.filter(x => x.score !== null).sort((a, b) => b.score - a.score); tutorSay(ok.length ? 'Labo terminé. En tête : ' + ok[0].name + '.' : 'Labo terminé, mais le signal était trop sale pour classer.', true); return; }
   tutorSay(s.mode === 'lev' ? 'Séance terminée. Palier ' + s.palier + '.' : s.kind === 'deep' ? 'Session terminée. ' + res.focusMin + ' minutes en focus.' : 'Séance terminée. ' + s.drops + ' décrochages.', true);
 }
 function renderResults(r) {
   const pc = v => v === null ? '...' : v + ' %';
   let html = '';
+  if (r.mode === 'labo') {
+    const rows = (r.lab || []).slice().sort((a, b) => (b.score === null ? -9 : b.score) - (a.score === null ? -9 : a.score));
+    const mx = Math.max(0.5, ...rows.map(x => Math.abs(x.score || 0)));
+    html += '<div>Ce qui allume ton signal, du plus fort au plus faible</div><table>';
+    for (const x of rows) {
+      const w = x.score === null ? 0 : Math.round(100 * Math.abs(x.score) / mx), pos = (x.score || 0) >= 0;
+      html += '<tr><td style="width:44%">' + x.name + (x.usable < 50 ? ' <span class="mut">(peu fiable)</span>' : '') + '</td><td><div style="height:12px;width:' + w + '%;min-width:2px;border-radius:6px;background:' + (x.score === null ? '#33485a' : pos ? '#35e0ff' : '#6b7d8c') + '"></div></td><td style="width:18%;text-align:right">' + (x.score === null ? '...' : (pos ? '+' : '') + x.score.toFixed(1)) + '</td></tr>';
+    }
+    html += '</table><p class="mut" style="margin:8px 0 0">Chaque technique est comparée au repos juste avant elle. Positif : ton signal monte. Un seul passage reste bruité : refais le labo une deuxième fois et garde ce qui ressort en tête les deux fois.</p>';
+    el('results').innerHTML = html; return;
+  }
   if (r.mode === 'deep' || r.mode === 'lecture') {
     const colOf = v => v === null ? '#1a2633' : v >= 1.2 ? '#fff3d6' : v >= 0.4 ? '#35e0ff' : v > -0.4 ? '#5b8cff' : '#6b7d8c';
     html += '<div>Minutes en focus</div><div class="big">' + r.focusMin + ' <span class="mut">sur ' + r.min + '</span></div>';
@@ -528,7 +579,7 @@ function renderHistory() {
   let html = '<table><tr><th>Date</th><th>Mode</th><th>Résultat</th><th>Focus</th></tr>';
   for (const e of h.slice(-10).reverse()) {
     const d = new Date(e.date);
-    html += '<tr><td>' + d.toLocaleDateString('fr-FR') + ' ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) + '</td><td>' + (e.mode === 'lev' ? 'Lévitation' : e.mode === 'deep' ? 'Deep work' : e.mode === 'lecture' ? 'Lecture' : 'Étude') + (e.demo ? ' (démo)' : '') + '</td><td>' + (e.mode === 'lev' ? 'palier ' + e.palier : (e.mode === 'deep' || e.mode === 'lecture') ? e.focusMin + ' min focus' : e.drops + ' décrochages') + '</td><td>' + (e.focus === null ? '...' : e.focus + ' %') + '</td></tr>';
+    html += '<tr><td>' + d.toLocaleDateString('fr-FR') + ' ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) + '</td><td>' + (e.mode === 'lev' ? 'Lévitation' : e.mode === 'deep' ? 'Deep work' : e.mode === 'lecture' ? 'Lecture' : e.mode === 'labo' ? 'Labo' : 'Étude') + (e.demo ? ' (démo)' : '') + '</td><td>' + (e.mode === 'lev' ? 'palier ' + e.palier : e.mode === 'labo' ? ((e.lab || []).filter(x => x.score !== null).sort((a, b) => b.score - a.score)[0] || { name: '...' }).name : (e.mode === 'deep' || e.mode === 'lecture') ? e.focusMin + ' min focus' : e.drops + ' décrochages') + '</td><td>' + (e.focus === null ? '...' : e.focus + ' %') + '</td></tr>';
   }
   el('history').innerHTML = html + '</table>';
 }
@@ -546,6 +597,7 @@ function hudText() {
     ro = 'NIVEAU ' + f(engine.zs) + '\nθ ' + f(engine.bars.th) + '  α ' + f(engine.bars.al) + '  β ' + f(engine.bars.be);
     if (session && session.mode === 'lev') ro += '\nPALIER ' + session.palier + '  TENUE ' + session.hold.toFixed(0) + '/' + needHold(session.palier) + ' s';
     if (session && session.mode === 'etude') ro += '\nDÉCROCHAGES ' + session.drops;
+    if (session && session.kind === 'labo') { const L = session.lab; ro += '\nLABO ' + Math.min(L.steps.length, L.i + (L.phase === 'task' ? 1 : 2)) + '/' + L.steps.length + '  ' + (L.phase === 'task' ? L.steps[L.i][0].toUpperCase() : 'REPOS') + '  ' + Math.max(0, Math.ceil((L.phase === 'task' ? LAB_TASK : LAB_REST) - (performance.now() - L.t0) / 1000)) + ' s'; }
     if (session && session.kind === 'deep') ro += '\n' + (session.reading ? 'PAGES ' + session.pages.length + '  ' : '') + (session.sub === 'ignite' ? 'ALLUMAGE ' + session.hold.toFixed(0) + '/8 s' : session.sub === 'reset' ? 'RECHARGE' : 'TRAVAIL') + '  DÉCROCHAGES ' + session.drops;
   }
   el('readout').textContent = ro;
