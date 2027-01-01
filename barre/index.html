@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Focus Muse 2 : la barre</title>
+<style>
+:root{--bg:#0d1117;--panel:#161b22;--line:#2b3340;--txt:#e6edf3;--mut:#8b96a5;--ok:#3fb950;--warn:#d29922;--bad:#f85149;--acc:#58a6ff;--foc:#f0883e;--rel:#58a6ff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+main{max-width:860px;margin:0 auto;padding:24px 18px 60px}
+h1{font-size:24px;margin:0 0 4px}
+h2{font-size:17px;margin:0 0 10px}
+p{margin:0 0 10px}
+.mut{color:var(--mut);font-size:14px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin-top:16px}
+button{font:inherit;color:var(--txt);background:#21262d;border:1px solid var(--line);border-radius:8px;padding:10px 16px;cursor:pointer}
+button.primary{background:#1f6feb;border-color:#1f6feb}
+button:disabled{opacity:.45;cursor:not-allowed}
+select{font:inherit;color:var(--txt);background:#21262d;border:1px solid var(--line);border-radius:8px;padding:8px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.dots{display:flex;gap:14px;flex-wrap:wrap;margin:10px 0}
+.dot{display:flex;align-items:center;gap:6px;font-size:14px}
+.dot i{width:12px;height:12px;border-radius:50%;background:#444;display:inline-block}
+.dot.ok i{background:var(--ok)}.dot.noisy i{background:var(--warn)}.dot.bad i{background:var(--bad)}
+canvas{width:100%;height:110px;background:#0b0f14;border:1px solid var(--line);border-radius:8px;display:block}
+#stage{min-height:470px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:10px;padding-top:10px}
+#step{font-size:13px;color:var(--mut);letter-spacing:.08em;text-transform:uppercase}
+#cmd{font-size:44px;font-weight:800;letter-spacing:.04em;min-height:62px}
+#cmd.focus{color:var(--foc)}#cmd.relax{color:var(--rel)}
+#timer{font-variant-numeric:tabular-nums;font-size:26px;font-weight:700}
+#barBox{position:relative;width:96px;height:280px;border:2px solid var(--line);border-radius:14px;background:#0b0f14;overflow:hidden}
+#barBox.hide{visibility:hidden}
+.zone{position:absolute;left:0;right:0;height:50%;opacity:.12;transition:opacity .2s linear}
+#zTop{top:0;background:var(--foc)}#zBot{bottom:0;background:var(--rel)}
+#zTop.on,#zBot.on{opacity:.45}
+#mid{position:absolute;left:0;right:0;top:50%;height:2px;background:var(--line)}
+#mark{position:absolute;left:8px;right:8px;height:16px;border-radius:8px;background:#fff;bottom:50%;transform:translateY(50%);transition:bottom .25s linear,background .2s linear}
+#mark.art{background:#666}
+#fix{width:14px;height:14px;border-radius:50%;background:#fff;display:none;margin:20px}
+#hint{color:var(--mut);max-width:560px;min-height:48px}
+#flag{min-height:22px;color:var(--warn);font-size:14px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left}
+.big{font-size:30px;font-weight:800}
+.tag{display:inline-block;font-size:12px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--mut)}
+ol{margin:0;padding-left:20px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+  <h1>Focus Muse 2 : la barre</h1>
+  <p class="mut">Tu bouges une barre avec ton état mental, sur commande : FOCUS la fait monter, RELÂCHE la fait descendre. Puis tu refais la même chose à l'aveugle.</p>
+
+  <section class="panel">
+    <h2>1. Connexion</h2>
+    <div class="row">
+      <button id="btnConnect" class="primary">Connecter le Muse 2</button>
+      <button id="btnDemo">Démo sans casque (signal simulé)</button>
+      <span id="status" class="mut">Non connecté</span>
+    </div>
+    <div class="dots">
+      <span class="dot" id="q-TP9"><i></i>Oreille gauche</span>
+      <span class="dot" id="q-AF7"><i></i>Front gauche</span>
+      <span class="dot" id="q-AF8"><i></i>Front droit</span>
+      <span class="dot" id="q-TP10"><i></i>Oreille droite</span>
+    </div>
+    <canvas id="trace" width="820" height="110"></canvas>
+    <p class="mut" style="margin-top:8px">Attends que les deux points du front soient verts avant de lancer. Rouge : mauvais contact ou mouvement.</p>
+    <pre id="btLog" class="mut" style="white-space:pre-wrap;margin:8px 0 0"></pre>
+  </section>
+
+  <section class="panel">
+    <h2>2. Séance guidée</h2>
+    <div class="row">
+      <select id="selCycles">
+        <option value="1">Courte : 1 manche (environ 9 min)</option>
+        <option value="2" selected>Normale : 2 manches (environ 14 min)</option>
+        <option value="3">Longue : 3 manches (environ 20 min)</option>
+      </select>
+      <label class="row" style="gap:6px"><input type="checkbox" id="chkSound" checked> Son</label>
+      <label class="row" style="gap:6px"><input type="checkbox" id="chkVoice" checked> Voix</label>
+      <button id="btnStart" class="primary" disabled>Lancer</button>
+      <button id="btnStop" disabled>Arrêter</button>
+    </div>
+    <div id="stage">
+      <div id="step">En attente</div>
+      <div id="cmd"></div>
+      <div id="timer">--:--</div>
+      <div id="barBox"><div class="zone" id="zTop"></div><div class="zone" id="zBot"></div><div id="mid"></div><div id="mark"></div></div>
+      <div id="fix"></div>
+      <div id="flag"></div>
+      <div id="hint">Connecte le casque puis clique Lancer. Tu n'as rien à régler : chaque étape te dit quoi faire.</div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>3. Résultats</h2>
+    <div id="results"><p class="mut">Les scores s'affichent ici après chaque bloc.</p></div>
+    <h2 style="margin-top:16px">Historique</h2>
+    <div id="history"><p class="mut">Aucune séance enregistrée sur ce navigateur.</p></div>
+  </section>
+
+  <section class="panel">
+    <h2>Comment ça marche</h2>
+    <ol>
+      <li><b>Calibrage perso (3 min)</b> : tu alternes REPOS et CALCUL mental. Le programme apprend ce qui distingue TES deux états et vérifie que ça tient.</li>
+      <li><b>Avec la barre (3 min)</b> : une commande toutes les 30 secondes. FOCUS : monte la barre. RELÂCHE : descends-la.</li>
+      <li><b>À l'aveugle (2 min)</b> : mêmes commandes, barre cachée. Le score tombe à la fin.</li>
+      <li><b>Le score « contrôle »</b> : 50 % = hasard, 100 % = tu changes d'état sur commande à chaque fois.</li>
+    </ol>
+    <p class="mut" style="margin-top:10px">Serrer la mâchoire ou froncer le front est détecté et ne rapporte rien. Ferme Mind Monitor et l'appli Muse sur l'iPhone avant de connecter. Indicateur d'entraînement, pas une mesure médicale.</p>
+  </section>
+</main>
+
+<script>
+/*DSP-START*/
+const FS = 256, N = 256;
+const HANN = (() => { const w = new Float32Array(N); for (let i = 0; i < N; i++) w[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (N - 1)); return w; })();
+
+// Paquet EEG Muse : 2 octets d'index, puis 12 échantillons de 12 bits.
+function decodeEEG(bytes) {
+  const out = [];
+  for (let i = 2; i + 1 < bytes.length; i++) {
+    if ((i - 2) % 3 === 0) {
+      out.push((bytes[i] << 4) | (bytes[i + 1] >> 4));
+    } else {
+      out.push(((bytes[i] & 0x0f) << 8) | bytes[i + 1]);
+      i++;
+    }
+  }
+  return out.map(n => 0.48828125 * (n - 0x800));
+}
+
+// FFT radix 2 en place.
+function fft(re, im) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    const ang = -2 * Math.PI / len, wr = Math.cos(ang), wi = Math.sin(ang);
+    for (let i = 0; i < n; i += len) {
+      let cr = 1, ci = 0;
+      for (let k = 0; k < len / 2; k++) {
+        const a = i + k, b = a + len / 2;
+        const xr = re[b] * cr - im[b] * ci, xi = re[b] * ci + im[b] * cr;
+        re[b] = re[a] - xr; im[b] = im[a] - xi;
+        re[a] += xr; im[a] += xi;
+        const ncr = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = ncr;
+      }
+    }
+  }
+}
+
+// Filtre passe-haut 1 Hz (un pôle) pour retirer la dérive des électrodes sèches.
+function makeHP() {
+  const a = 1 / (1 + 2 * Math.PI * 1 / FS);
+  let px = 0, py = 0, first = true;
+  return x => {
+    if (first) { px = x; first = false; return 0; }
+    const y = a * (py + x - px); px = x; py = y; return y;
+  };
+}
+
+// Analyse d'une fenêtre de N échantillons (1 seconde).
+function analyse(win) {
+  let mean = 0, mn = Infinity, mx = -Infinity;
+  for (let i = 0; i < N; i++) { mean += win[i]; if (win[i] < mn) mn = win[i]; if (win[i] > mx) mx = win[i]; }
+  mean /= N;
+  let v = 0;
+  const re = new Float32Array(N), im = new Float32Array(N);
+  for (let i = 0; i < N; i++) { const d = win[i] - mean; v += d * d; re[i] = d * HANN[i]; }
+  fft(re, im);
+  const band = (lo, hi) => { let s = 0; for (let k = lo; k <= hi; k++) s += re[k] * re[k] + im[k] * im[k]; return s; };
+  return { theta: band(4, 7), alpha: band(8, 12), beta: band(13, 30), emg: band(55, 95), ptp: mx - mn, std: Math.sqrt(v / N) };
+}
+
+function median(arr) {
+  if (!arr.length) return NaN;
+  const a = Array.from(arr).sort((x, y) => x - y), m = a.length >> 1;
+  return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
+}
+function madSpread(arr, med) { return 1.4826 * median(arr.map(x => Math.abs(x - med))); }
+
+const PTP_MAX = 150, STD_FLAT = 0.5, STD_NOISY = 40, EMG_FACTOR = 4;
+function contact(a) {
+  if (!a) return 'none';
+  if (a.std < STD_FLAT || a.ptp > PTP_MAX) return 'bad';
+  if (a.std > STD_NOISY) return 'noisy';
+  return 'ok';
+}
+
+// Vecteur de 6 mesures : log thêta, alpha, bêta sur front gauche puis front droit.
+// Renvoie {x, reason} ; x = null si une des deux voies frontales est sale.
+function featureVec(frame, emgBase) {
+  const x = [];
+  for (const name of ['AF7', 'AF8']) {
+    const a = frame[name];
+    if (!a) return { x: null, reason: 'attente' };
+    if (a.std < STD_FLAT) return { x: null, reason: 'contact' };
+    if (a.ptp > PTP_MAX) return { x: null, reason: 'mouvement' };
+    if (emgBase && emgBase[name] > 0 && a.emg > EMG_FACTOR * emgBase[name]) return { x: null, reason: 'tension' };
+    x.push(Math.log(a.theta), Math.log(a.alpha), Math.log(a.beta));
+  }
+  return { x, reason: '' };
+}
+// Indice standard : bêta / (thêta + alpha), moyenne des deux voies (en log).
+function stdIndex(x) {
+  const one = o => x[o + 2] - Math.log(Math.exp(x[o]) + Math.exp(x[o + 1]));
+  return (one(0) + one(3)) / 2;
+}
+
+function solve(A, b) {
+  const n = b.length, M = A.map((r, i) => r.concat([b[i]]));
+  for (let c = 0; c < n; c++) {
+    let p = c; for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+    const t = M[c]; M[c] = M[p]; M[p] = t;
+    const piv = M[c][c] || 1e-12;
+    for (let r = c + 1; r < n; r++) { const f = M[r][c] / piv; for (let k = c; k <= n; k++) M[r][k] -= f * M[c][k]; }
+  }
+  const x = new Array(n).fill(0);
+  for (let r = n - 1; r >= 0; r--) { let s = M[r][n]; for (let k = r + 1; k < n; k++) s -= M[r][k] * x[k]; x[r] = s / (M[r][r] || 1e-12); }
+  return x;
+}
+// Analyse discriminante linéaire avec régularisation : apprend la direction qui sépare deux états.
+function trainLDA(X0, X1, gamma) {
+  if (gamma === undefined) gamma = 0.2;
+  const d = X0[0].length;
+  const mean = X => { const m = new Array(d).fill(0); for (const x of X) for (let i = 0; i < d; i++) m[i] += x[i]; return m.map(v => v / X.length); };
+  const m0 = mean(X0), m1 = mean(X1);
+  const S = Array.from({ length: d }, () => new Array(d).fill(0));
+  const acc = (X, m) => { for (const x of X) for (let i = 0; i < d; i++) { const di = x[i] - m[i]; for (let j = 0; j < d; j++) S[i][j] += di * (x[j] - m[j]); } };
+  acc(X0, m0); acc(X1, m1);
+  const n = Math.max(1, X0.length + X1.length - 2); let tr = 0;
+  for (let i = 0; i < d; i++) { for (let j = 0; j < d; j++) S[i][j] /= n; tr += S[i][i]; }
+  const nu = tr / d || 1e-6;
+  for (let i = 0; i < d; i++) for (let j = 0; j < d; j++) S[i][j] = (1 - gamma) * S[i][j] + (i === j ? gamma * nu : 0);
+  const diff = m1.map((v, i) => v - m0[i]);
+  const w = solve(S, diff);
+  let b = 0; for (let i = 0; i < d; i++) b -= w[i] * (m0[i] + m1[i]) / 2;
+  let q = 0; for (let i = 0; i < d; i++) for (let j = 0; j < d; j++) q += w[i] * S[i][j] * w[j];
+  const sd = Math.sqrt(q) || 1;
+  let dp = 0; for (let i = 0; i < d; i++) dp += w[i] * diff[i];
+  return { w, b, sd, dprime: dp / sd };
+}
+function projLDA(m, x) { let s = m.b; for (let i = 0; i < x.length; i++) s += m.w[i] * x[i]; return s / m.sd; }
+function balancedAcc(project, X0, X1) {
+  if (!X0.length || !X1.length) return NaN;
+  const a0 = X0.filter(x => project(x) < 0).length / X0.length, a1 = X1.filter(x => project(x) > 0).length / X1.length;
+  return (a0 + a1) / 2;
+}
+// Construit le modèle du jour à partir de 2 blocs REPOS et 2 blocs CALCUL.
+// Le modèle perso est validé en croisé (appris sur une paire de blocs, testé sur l'autre).
+const CV_MIN = 0.58;
+function buildModel(rest, calc) {
+  const all0 = rest[0].concat(rest[1]), all1 = calc[0].concat(calc[1]);
+  if (all0.length < 40 || all1.length < 40) return null;
+  let cv = NaN;
+  if (Math.min(rest[0].length, rest[1].length, calc[0].length, calc[1].length) >= 15) {
+    const mA = trainLDA(rest[0], calc[0]), mB = trainLDA(rest[1], calc[1]);
+    cv = (balancedAcc(x => projLDA(mA, x), rest[1], calc[1]) + balancedAcc(x => projLDA(mB, x), rest[0], calc[0])) / 2;
+  }
+  const s0 = all0.map(stdIndex), s1 = all1.map(stdIndex), c0 = median(s0), c1 = median(s1);
+  const center = (c0 + c1) / 2, sd = Math.max(0.05, (madSpread(s0, c0) + madSpread(s1, c1)) / 2);
+  const stdProject = x => (stdIndex(x) - center) / sd;
+  const stdAcc = balancedAcc(stdProject, all0, all1);
+  if (cv >= CV_MIN) {
+    const m = trainLDA(all0, all1);
+    return { type: 'perso', cv, stdAcc, dprime: m.dprime, project: x => projLDA(m, x) };
+  }
+  return { type: 'std', cv, stdAcc, dprime: NaN, project: stdProject };
+}
+/*DSP-END*/
+
+// ---------- Flux de données ----------
+const NAMES = ['TP9', 'AF7', 'AF8', 'TP10'];
+const BUF = 1024;
+const chans = {};
+function resetChans() { for (const n of NAMES) chans[n] = { buf: new Float32Array(BUF), w: 0, n: 0, hp: makeHP() }; }
+resetChans();
+function pushSamples(name, samples) {
+  const c = chans[name];
+  for (const x of samples) { c.buf[c.w] = c.hp(x); c.w = (c.w + 1) % BUF; c.n++; }
+}
+function lastWindow(name, len) {
+  const c = chans[name], out = new Float32Array(len);
+  for (let i = 0; i < len; i++) out[i] = c.buf[(c.w - len + i + BUF * 2) % BUF];
+  return out;
+}
+
+// ---------- Bluetooth Muse ----------
+const SVC = 0xfe8d;
+const CTRL = '273e0001-4c4d-454d-96be-f03bac821358';
+const EEG = { TP9: '273e0003-4c4d-454d-96be-f03bac821358', AF7: '273e0004-4c4d-454d-96be-f03bac821358', AF8: '273e0005-4c4d-454d-96be-f03bac821358', TP10: '273e0006-4c4d-454d-96be-f03bac821358' };
+let device = null, ctrlChar = null, demoTimer = null, source = null, demoTarget = null;
+
+function trace(t) { const l = el('btLog'); l.textContent += t + '\n'; }
+const wait = ms => new Promise(r => setTimeout(r, ms));
+function encodeCmd(cmd) { const e = new TextEncoder().encode('X' + cmd + '\n'); e[0] = e.length - 1; return e; }
+async function sendCmd(cmd) {
+  const data = encodeCmd(cmd);
+  if (ctrlChar.writeValueWithoutResponse) { try { await ctrlChar.writeValueWithoutResponse(data); return; } catch (e) { /* on retente ci-dessous */ } }
+  await ctrlChar.writeValue(data);
+}
+
+async function connectMuse() {
+  if (!navigator.bluetooth) { setStatus('Bluetooth indisponible dans ce navigateur. Sur Mac : Chrome. Sur iPhone : Bluefy.', true); return; }
+  try {
+    stopDemo();
+    el('btLog').textContent = '';
+    trace('Journal de connexion (barre, version 1)');
+    setStatus('Recherche du casque...');
+    trace('1. Recherche du casque');
+    device = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: 'Muse' }, { services: [SVC] }], optionalServices: [SVC] });
+    trace('2. Casque choisi : ' + (device.name || '?'));
+    device.addEventListener('gattserverdisconnected', onDisconnect);
+    setStatus('Connexion à ' + (device.name || 'Muse') + '...');
+    const gatt = await device.gatt.connect();
+    trace('3. Liaison Bluetooth ouverte');
+    const svc = await gatt.getPrimaryService(SVC);
+    trace('4. Service Muse trouvé');
+    ctrlChar = await svc.getCharacteristic(CTRL);
+    trace('5. Canal de commande trouvé');
+    resetChans();
+    for (const name of NAMES) {
+      const ch = await svc.getCharacteristic(EEG[name]);
+      await ch.startNotifications();
+      ch.addEventListener('characteristicvaluechanged', ev => {
+        const dv = ev.target.value;
+        pushSamples(name, decodeEEG(new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength)));
+      });
+      trace('6. Écoute de ' + name + ' active');
+    }
+    for (const cmd of ['h', 'p21', 's', 'd']) { await sendCmd(cmd); await wait(150); }
+    trace('7. Commandes de démarrage envoyées');
+    setTimeout(() => trace(chans.AF7.n > 0 ? '8. Données EEG reçues, tout fonctionne' : '8. Aucune donnée EEG reçue après 3 s'), 3000);
+    source = 'muse';
+    setStatus('Connecté : ' + (device.name || 'Muse'));
+    el('btnStart').disabled = false;
+  } catch (e) {
+    setStatus('Connexion impossible : ' + (e && e.message ? e.message : e), true);
+    trace('ERREUR : ' + (e && e.name ? e.name + ' : ' : '') + (e && e.message ? e.message : e));
+  }
+}
+function onDisconnect() {
+  if (source === 'muse') { source = null; setStatus('Casque déconnecté', true); el('btnStart').disabled = true; if (session) stopSession('Casque déconnecté : séance interrompue.'); }
+}
+
+// ---------- Démo (signal simulé qui suit les commandes, imparfaitement) ----------
+function startDemo() {
+  stopDemo();
+  if (device && device.gatt && device.gatt.connected) device.gatt.disconnect();
+  resetChans();
+  let t = 0, beta = 4, alpha = 8, blink = 0, mood = 0;
+  demoTimer = setInterval(() => {
+    mood = 0.97 * mood + (Math.random() - 0.5) * 0.5;
+    const follow = demoTarget === 'focus' ? 1 : demoTarget === 'relax' ? -1 : 0;
+    const drive = 0.75 * follow + mood;
+    beta += 0.06 * ((4.5 + 2.2 * drive) - beta); alpha += 0.06 * ((8 - 2.5 * drive) - alpha);
+    if (Math.random() < 0.008) blink = 40;
+    const packs = { TP9: [], AF7: [], AF8: [], TP10: [] };
+    for (let i = 0; i < 12; i++) {
+      t += 1 / FS;
+      const bl = blink > 0 ? 220 * Math.sin(Math.PI * (40 - blink) / 40) : 0; if (blink > 0) blink--;
+      for (const n of NAMES) {
+        const front = n === 'AF7' || n === 'AF8';
+        packs[n].push(alpha * Math.sin(2 * Math.PI * 10 * t + (n === 'AF8' ? 0.4 : 0)) + 6 * Math.sin(2 * Math.PI * 6 * t) + beta * Math.sin(2 * Math.PI * 21 * t + 1) + (Math.random() - 0.5) * 10 + (front ? bl : 0));
+      }
+    }
+    for (const n of NAMES) pushSamples(n, packs[n]);
+  }, 1000 * 12 / FS);
+  source = 'demo';
+  setStatus('Démo : signal simulé, pas ton cerveau');
+  el('btnStart').disabled = false;
+}
+function stopDemo() { if (demoTimer) { clearInterval(demoTimer); demoTimer = null; } if (source === 'demo') source = null; }
+
+// ---------- Interface ----------
+const el = id => document.getElementById(id);
+function setStatus(msg, bad) { const s = el('status'); s.textContent = msg; s.style.color = bad ? 'var(--bad)' : 'var(--mut)'; }
+function fmt(sec) { sec = Math.max(0, Math.ceil(sec)); return String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0'); }
+const REASONS = { mouvement: 'Clignement ou mouvement : en pause', tension: 'Tension musculaire détectée : relâche le front et la mâchoire', contact: 'Mauvais contact sur le front', attente: 'Signal en attente' };
+
+function drawTrace() {
+  const cv = el('trace'), g = cv.getContext('2d'), W = cv.width, H = cv.height;
+  g.clearRect(0, 0, W, H);
+  const colors = { AF7: '#58a6ff', AF8: '#f0883e' };
+  let row = 0;
+  for (const name of ['AF7', 'AF8']) {
+    const c = chans[name]; const mid = H * (row ? 0.72 : 0.28); row++;
+    if (c.n < 512) continue;
+    const w = lastWindow(name, 512);
+    g.strokeStyle = colors[name]; g.lineWidth = 1; g.beginPath();
+    for (let i = 0; i < 512; i++) { const x = i / 511 * W, y = mid - Math.max(-100, Math.min(100, w[i])) / 100 * (H * 0.22); if (i) g.lineTo(x, y); else g.moveTo(x, y); }
+    g.stroke();
+  }
+}
+function say(text) {
+  try {
+    if (!el('chkVoice').checked || typeof speechSynthesis === 'undefined') return;
+    const u = new SpeechSynthesisUtterance(text); u.lang = 'fr-FR'; u.rate = 1;
+    speechSynthesis.cancel(); speechSynthesis.speak(u);
+  } catch (e) {}
+}
+// mode : 'bar' (barre visible), 'fix' (point de fixation), 'none'
+function showStage(mode, target) {
+  el('barBox').className = mode === 'bar' ? '' : 'hide';
+  el('barBox').style.display = mode === 'fix' ? 'none' : 'block';
+  el('fix').style.display = mode === 'fix' ? 'block' : 'none';
+  el('zTop').className = 'zone' + (target === 'focus' ? ' on' : '');
+  el('zBot').className = 'zone' + (target === 'relax' ? ' on' : '');
+}
+function setMark(pos, art) { const m = el('mark'); m.style.bottom = (100 * pos).toFixed(1) + '%'; m.className = art ? 'art' : ''; }
+function setCmd(text, cls) { const c = el('cmd'); c.textContent = text; c.className = cls || ''; }
+
+// ---------- Séance ----------
+let session = null, audio = null;
+const T_CAL = 40, T_CMD = 30, T_SKIP = 3;
+
+function buildQueue(cycles) {
+  const q = [];
+  const start = 1000 + Math.floor(Math.random() * 200);
+  const calcTxt = 'Pars de ' + start + ' et soustrais 7 en boucle, dans ta tête. Regard sur le point.';
+  const restTxt = 'Ne fais rien. Regard flou sur le point, laisse les pensées passer.';
+  for (let rep = 0; rep < 2; rep++) {
+    q.push({ kind: 'rest', dur: 6, step: 'Étape 1 sur 3 : calibrage perso', cmd: '', hint: 'Dans 6 secondes : REPOS. ' + restTxt });
+    q.push({ kind: 'cal', cls: 0, rep, dur: T_CAL, step: 'Étape 1 sur 3 : calibrage perso', cmd: 'REPOS', cmdCls: 'relax', hint: restTxt, voice: 'Repos. Ne fais rien.' });
+    q.push({ kind: 'rest', dur: 6, step: 'Étape 1 sur 3 : calibrage perso', cmd: '', hint: 'Dans 6 secondes : CALCUL. ' + calcTxt });
+    q.push({ kind: 'cal', cls: 1, rep, dur: T_CAL, step: 'Étape 1 sur 3 : calibrage perso', cmd: 'CALCUL', cmdCls: 'focus', hint: calcTxt, voice: 'Calcul. Soustrais sept, en boucle.' });
+  }
+  q.push({ kind: 'build', dur: 0 });
+  for (let c = 1; c <= cycles; c++) {
+    q.push({ kind: 'rest', dur: 10, step: 'Étape 2 sur 3 : avec la barre (manche ' + c + ')', cmd: '', hint: '', useModelMsg: c === 1, fallback: 'FOCUS : monte la barre. RELÂCHE : descends-la. Une commande toutes les 30 secondes.' });
+    for (let k = 0; k < 6; k++) q.push({ kind: 'cmd', cmd: k % 2 ? 'relax' : 'focus', blind: false, cycle: c, dur: T_CMD, step: 'Étape 2 sur 3 : avec la barre (manche ' + c + ')' });
+    q.push({ kind: 'rest', dur: 8, step: 'Étape 3 sur 3 : à l\'aveugle (manche ' + c + ')', cmd: '', hint: 'Barre cachée. Mêmes commandes, même stratégie. Le score tombe à la fin.' });
+    for (let k = 0; k < 4; k++) q.push({ kind: 'cmd', cmd: k % 2 ? 'relax' : 'focus', blind: true, cycle: c, dur: T_CMD, step: 'Étape 3 sur 3 : à l\'aveugle (manche ' + c + ')' });
+  }
+  return q;
+}
+
+function startAudio() {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext; if (!Ctx) return;
+    const ctx = new Ctx(), gain = ctx.createGain(), g2 = ctx.createGain();
+    gain.gain.value = 0; g2.gain.value = 0;
+    const o1 = ctx.createOscillator(), o2 = ctx.createOscillator();
+    o1.type = 'sine'; o1.frequency.value = 220; o2.type = 'sine'; o2.frequency.value = 330;
+    o1.connect(gain); o2.connect(g2); g2.connect(gain); gain.connect(ctx.destination);
+    o1.start(); o2.start();
+    audio = { ctx, gain, g2 };
+  } catch (e) { audio = null; }
+}
+function setSound(level, good) {
+  if (!audio) return;
+  const on = el('chkSound').checked, t = audio.ctx.currentTime;
+  audio.gain.gain.setTargetAtTime(on ? 0.015 + 0.15 * level : 0, t, 0.15);
+  audio.g2.gain.setTargetAtTime(good ? 0.6 : 0, t, 0.2);
+}
+function muteSound() { if (audio) audio.gain.gain.setTargetAtTime(0, audio.ctx.currentTime, 0.1); }
+function stopAudio() { if (audio) { try { audio.ctx.close(); } catch (e) {} audio = null; } }
+
+function startSession() {
+  if (!source) return;
+  const cycles = parseInt(el('selCycles').value, 10);
+  session = { queue: buildQueue(cycles), i: -1, cycles, model: null, modelMsg: '', emgBase: null,
+    calX: { rest: [[], []], calc: [[], []] }, calEmg: { AF7: [], AF8: [] },
+    recent: [], zs: 0, hasZ: false, block: null, blockKey: '', results: [] };
+  startAudio();
+  el('btnStart').disabled = true; el('btnStop').disabled = false; el('selCycles').disabled = true;
+  el('results').innerHTML = '<p class="mut">Séance en cours.</p>';
+  nextPhase();
+}
+function resetStage(title, hint) {
+  showStage('none'); setCmd(''); setMark(0.5, false); muteSound(); demoTarget = null;
+  el('step').textContent = title; el('timer').textContent = '--:--'; el('flag').textContent = ''; el('hint').textContent = hint;
+  el('barBox').className = ''; el('barBox').style.display = 'block';
+}
+function stopSession(msg) {
+  if (!session) return;
+  const res = session.results;
+  session = null; stopAudio();
+  try { if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel(); } catch (e) {}
+  el('btnStart').disabled = !source; el('btnStop').disabled = true; el('selCycles').disabled = false;
+  resetStage('Séance arrêtée', msg || 'Tu peux relancer une séance.');
+  if (res.length) renderResults(res, false);
+}
+
+function newAcc() { return { focus: { clean: 0, ok: 0, sum: 0 }, relax: { clean: 0, ok: 0, sum: 0 }, total: 0 }; }
+
+function nextPhase() {
+  const s = session; s.i++;
+  if (s.i >= s.queue.length) return finishSession();
+  const p = s.queue[s.i]; p.start = performance.now();
+  el('step').textContent = p.step || '';
+  if (p.kind === 'rest') {
+    demoTarget = null; muteSound(); setCmd(p.cmd || 'PRÉPARE-TOI'); showStage('none');
+    el('hint').textContent = p.useModelMsg && s.modelMsg ? s.modelMsg : (p.hint || p.fallback || '');
+  } else if (p.kind === 'cal') {
+    demoTarget = p.cls ? 'focus' : 'relax';
+    setCmd(p.cmd, p.cmdCls); showStage('fix'); el('hint').textContent = p.hint; say(p.voice);
+  } else if (p.kind === 'build') {
+    return doBuild();
+  } else if (p.kind === 'cmd') {
+    const key = p.cycle + (p.blind ? 'b' : 'f');
+    if (s.blockKey !== key) { s.blockKey = key; s.block = newAcc(); }
+    demoTarget = p.cmd;
+    setCmd(p.cmd === 'focus' ? 'FOCUS' : 'RELÂCHE', p.cmd);
+    showStage(p.blind ? 'none' : 'bar', p.cmd);
+    if (p.blind) muteSound();
+    el('hint').textContent = p.cmd === 'focus'
+      ? (p.blind ? 'Relance ton mode focus. Tiens-le.' : 'Monte la barre dans la zone orange. Calcul, détail fixé, récitation : garde ce qui marche.')
+      : (p.blind ? 'Relâche tout. Regard flou.' : 'Descends la barre dans la zone bleue. Regard flou, respiration lente, rien à faire.');
+    say(p.cmd === 'focus' ? 'Focus' : 'Relâche');
+  }
+}
+
+function doBuild() {
+  const s = session;
+  const m = buildModel(s.calX.rest, s.calX.calc);
+  if (!m) return stopSession('Calibrage trop instable : pas assez de mesures propres. Replace le casque, mouille légèrement les capteurs du front, puis relance.');
+  s.model = m;
+  s.emgBase = { AF7: median(s.calEmg.AF7), AF8: median(s.calEmg.AF8) };
+  const pct = v => isNaN(v) ? '?' : Math.round(100 * v) + ' %';
+  s.modelMsg = m.type === 'perso'
+    ? 'Modèle perso validé : tes deux états se distinguent à ' + pct(m.cv) + ' (50 % = hasard). FOCUS monte la barre, RELÂCHE la descend.'
+    : 'Ton modèle perso n\'est pas assez fiable aujourd\'hui (' + pct(m.cv) + '). On passe sur l\'indice standard bêta / (thêta + alpha). FOCUS monte la barre, RELÂCHE la descend.';
+  nextPhase();
+}
+
+function blockScore(b) {
+  const rate = a => a.clean ? a.ok / a.clean : null, mean = a => a.clean ? a.sum / a.clean : null;
+  const rf = rate(b.focus), rr = rate(b.relax);
+  const control = rf === null || rr === null ? null : Math.round(100 * (rf + rr) / 2);
+  const gap = mean(b.focus) === null || mean(b.relax) === null ? null : mean(b.focus) - mean(b.relax);
+  return { control, gap, usable: b.total ? Math.round(100 * (b.focus.clean + b.relax.clean) / b.total) : 0 };
+}
+
+function endPhase() {
+  const s = session, p = s.queue[s.i], nx = s.queue[s.i + 1];
+  if (p.kind === 'cmd' && !(nx && nx.kind === 'cmd' && nx.cycle === p.cycle && nx.blind === p.blind)) {
+    const sc = blockScore(s.block);
+    let r = s.results.find(x => x.cycle === p.cycle); if (!r) { r = { cycle: p.cycle }; s.results.push(r); }
+    r[p.blind ? 'blind' : 'bar'] = sc;
+    renderResults(s.results, false);
+  }
+  nextPhase();
+}
+
+function levelOf(c) { return c === null ? 0 : c < 55 ? 1 : c < 65 ? 2 : c < 75 ? 3 : c < 85 ? 4 : 5; }
+const LEVEL_TXT = ['', 'Niveau 1 : proche du hasard, normal au début', 'Niveau 2 : un début de contrôle', 'Niveau 3 : contrôle net', 'Niveau 4 : contrôle solide', 'Niveau 5 : tu changes d\'état sur commande'];
+
+function finishSession() {
+  const s = session; session = null; stopAudio();
+  el('btnStart').disabled = !source; el('btnStop').disabled = true; el('selCycles').disabled = false;
+  resetStage('Séance terminée', 'Regarde ton contrôle à l\'aveugle : c\'est lui qui dit si tu sais changer d\'état sans aide.');
+  renderResults(s.results, true);
+  const avg = k => { const v = s.results.map(r => r[k] && r[k].control).filter(x => x !== null && x !== undefined); return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length) : null; };
+  saveHistory({ date: new Date().toISOString(), bar: avg('bar'), blind: avg('blind'), level: levelOf(avg('blind')), model: s.model ? s.model.type : '', demo: source === 'demo' });
+  renderHistory();
+  say('Séance terminée');
+}
+
+function renderResults(results, final) {
+  if (!results.length) return;
+  const cell = sc => !sc || sc.control === null ? '...' : sc.control + ' %' + (sc.gap === null ? '' : ' <span class="mut">(écart ' + sc.gap.toFixed(1) + ')</span>');
+  let html = '<table><tr><th>Manche</th><th>Avec la barre</th><th>À l\'aveugle</th></tr>';
+  for (const r of results) html += '<tr><td>' + r.cycle + '</td><td>' + cell(r.bar) + '</td><td>' + cell(r.blind) + '</td></tr>';
+  html += '</table><p class="mut" style="margin-top:8px">Contrôle : part du temps propre passée du bon côté de la barre. 50 % = hasard. Écart : distance entre ton FOCUS et ton RELÂCHE (plus c\'est grand, mieux tu sépares les deux états).</p>';
+  if (final) {
+    const v = results.map(r => r.blind && r.blind.control).filter(x => x !== null && x !== undefined);
+    if (v.length) { const c = Math.round(v.reduce((a, b) => a + b, 0) / v.length); html = '<p>Contrôle à l\'aveugle</p><p class="big">' + c + ' %</p><p>' + LEVEL_TXT[levelOf(c)] + '</p>' + html; }
+  }
+  el('results').innerHTML = html;
+}
+
+const HKEY = 'focusMuse2.history.v2';
+function loadHistory() { try { return JSON.parse(localStorage.getItem(HKEY) || '[]'); } catch (e) { return []; } }
+function saveHistory(entry) { try { const h = loadHistory(); h.push(entry); localStorage.setItem(HKEY, JSON.stringify(h.slice(-90))); } catch (e) {} }
+function renderHistory() {
+  const h = loadHistory();
+  if (!h.length) return;
+  const pc = v => v === null || v === undefined ? '...' : v + ' %';
+  let html = '<table><tr><th>Date</th><th>Avec la barre</th><th>À l\'aveugle</th><th>Niveau</th><th></th></tr>';
+  for (const e of h.slice(-10).reverse()) {
+    const d = new Date(e.date);
+    html += '<tr><td>' + d.toLocaleDateString('fr-FR') + ' ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) + '</td><td>' + pc(e.bar) + '</td><td>' + pc(e.blind) + '</td><td>' + (e.level || '...') + '</td><td>' + (e.demo ? '<span class="tag">démo</span>' : '') + (e.model === 'std' ? ' <span class="tag">indice standard</span>' : '') + '</td></tr>';
+  }
+  el('history').innerHTML = html + '</table>';
+}
+
+// ---------- Boucle principale (4 fois par seconde) ----------
+function tick() {
+  const frame = {};
+  for (const n of NAMES) frame[n] = chans[n].n >= N ? analyse(lastWindow(n, N)) : null;
+  for (const n of NAMES) { const d = el('q-' + n); d.className = 'dot ' + (source ? contact(frame[n]) : ''); }
+  drawTrace();
+  if (!session) return;
+  const s = session, p = s.queue[s.i], now = performance.now(), elapsed = (now - p.start) / 1000;
+  el('timer').textContent = fmt(p.dur - elapsed);
+  const fv = featureVec(frame, s.emgBase);
+  if (p.kind === 'cal') {
+    if (fv.x && elapsed > T_SKIP) { s.calX[p.cls ? 'calc' : 'rest'][p.rep].push(fv.x); for (const n of ['AF7', 'AF8']) s.calEmg[n].push(frame[n].emg); }
+    el('flag').textContent = fv.x ? '' : (REASONS[fv.reason] || '');
+  } else if (p.kind === 'cmd') {
+    s.block.total++;
+    if (fv.x) {
+      const proj = s.model.project(fv.x);
+      s.recent.push({ t: now, p: proj });
+      while (s.recent.length && now - s.recent[0].t > 120000) s.recent.shift();
+      const center = s.recent.length >= 120 && now - s.recent[0].t >= 60000 ? median(s.recent.map(r => r.p)) : 0;
+      const z = proj - center;
+      s.zs = s.hasZ ? s.zs + 0.2 * (z - s.zs) : z; s.hasZ = true;
+      const depth = p.cmd === 'focus' ? s.zs : -s.zs;
+      if (elapsed > T_SKIP) { const a = s.block[p.cmd]; a.clean++; if (depth > 0) a.ok++; a.sum += z; }
+      if (!p.blind) {
+        setMark(Math.max(0.03, Math.min(0.97, 0.5 + s.zs / 4)), false);
+        setSound(Math.max(0, Math.min(1, 0.5 + depth / 4)), depth > 0);
+        el('flag').textContent = '';
+      }
+    } else if (!p.blind) {
+      el('mark').className = 'art'; muteSound(); el('flag').textContent = REASONS[fv.reason] || '';
+    }
+    if (p.blind) el('flag').textContent = '';
+  } else { el('flag').textContent = ''; }
+  if (elapsed >= p.dur) endPhase();
+}
+
+el('btnConnect').addEventListener('click', connectMuse);
+el('btnDemo').addEventListener('click', startDemo);
+el('btnStart').addEventListener('click', startSession);
+el('btnStop').addEventListener('click', () => stopSession());
+renderHistory();
+setInterval(tick, 250);
+if (!navigator.bluetooth) setStatus('Bluetooth indisponible dans ce navigateur. Sur Mac : Chrome. Sur iPhone : Bluefy. La démo fonctionne quand même.', true);
+</script>
+</body>
+</html>
