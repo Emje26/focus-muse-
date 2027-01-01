@@ -41,7 +41,7 @@ th,td{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left}
 </head>
 <body>
 <main>
-  <div class="top"><h1>Scanner frontal</h1><span class="mut">Muse 2 · version 4</span></div>
+  <div class="top"><h1>Scanner frontal</h1><span class="mut">Muse 2 · version 5</span></div>
 
   <div id="hud">
     <canvas id="cv"></canvas>
@@ -227,6 +227,24 @@ async function sendCmd(cmd) {
 }
 function errText(e) { if (e && typeof e === 'object') return (e.name ? e.name + ' : ' : '') + (e.message || String(e)); return 'code ' + String(e); }
 async function findService(gatt) { let last = null; for (const id of [SVC, 'fe8d', 0xfe8d]) { try { return await gatt.getPrimaryService(id); } catch (e) { last = e; } } throw last; }
+let keepTimer = null, reconnecting = false, wantLink = false, lastData = 0;
+async function openLink() {
+  const gatt = await device.gatt.connect(); await wait(300);
+  const svc = await findService(gatt);
+  ctrlChar = await svc.getCharacteristic(CTRL);
+  for (const name of NAMES) {
+    const ch = await svc.getCharacteristic(EEG[name]); await ch.startNotifications();
+    if (!ch._wired) { ch._wired = true; ch.addEventListener('characteristicvaluechanged', ev => { const dv = ev.target.value; lastData = performance.now(); pushSamples(name, decodeEEG(new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength))); }); }
+  }
+  for (const cmd of ['h', 'p21', 's', 'd']) { await sendCmd(cmd); await wait(150); }
+  lastData = performance.now();
+  if (keepTimer) clearInterval(keepTimer);
+  // Entretien de la liaison : un signal toutes les 8 s, et relance du flux s'il s'est arrêté.
+  keepTimer = setInterval(async () => {
+    if (source !== 'muse' || reconnecting) return;
+    try { await sendCmd('k'); if (performance.now() - lastData > 4000) { trace('Flux arrêté : relance'); await sendCmd('d'); } } catch (e) {}
+  }, 8000);
+}
 async function connectMuse() {
   if (!navigator.bluetooth) { setStatus('Bluetooth indisponible ici. iPhone : Bluefy. Mac : Chrome.', true); return; }
   let step = 'recherche du casque';
@@ -236,18 +254,8 @@ async function connectMuse() {
     device = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: 'Muse' }], optionalServices: [SVC] });
     device.addEventListener('gattserverdisconnected', onDisconnect);
     setStatus('Connexion à ' + (device.name || 'Muse') + '...');
-    step = 'ouverture de la liaison'; const gatt = await device.gatt.connect(); await wait(300);
-    step = 'recherche du service Muse'; const svc = await findService(gatt);
-    step = 'canal de commande'; ctrlChar = await svc.getCharacteristic(CTRL);
-    resetChans();
-    for (const name of NAMES) {
-      step = 'écoute du capteur ' + name;
-      const ch = await svc.getCharacteristic(EEG[name]); await ch.startNotifications();
-      ch.addEventListener('characteristicvaluechanged', ev => { const dv = ev.target.value; pushSamples(name, decodeEEG(new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength))); });
-    }
-    step = 'commandes de démarrage';
-    for (const cmd of ['h', 'p21', 's', 'd']) { await sendCmd(cmd); await wait(150); }
-    source = 'muse'; setStatus('Connecté : ' + (device.name || 'Muse')); startScan();
+    step = 'ouverture de la liaison'; resetChans(); await openLink();
+    source = 'muse'; wantLink = true; setStatus('Connecté : ' + (device.name || 'Muse')); startScan();
   } catch (e) {
     const txt = errText(e);
     setStatus('Connexion impossible (' + step + ') : ' + txt, true);
@@ -255,12 +263,22 @@ async function connectMuse() {
     if (step === 'recherche du casque' && (e === 2 || e === '2')) trace('Code 2 de Bluefy : recherche fermée sans casque. Bluetooth allumé ? Bluefy autorisé dans Réglages > Confidentialité > Bluetooth ? Appli Muse fermée ? Casque rallumé ?');
   }
 }
-function onDisconnect() { if (source === 'muse') { source = null; setStatus('Casque déconnecté', true); if (session) stopSession(true); engine.phase = 'off'; el('btnStart').disabled = true; } }
+// Coupure : on ne jette pas la séance, on se reconnecte tout seul.
+async function onDisconnect() {
+  if (!wantLink || reconnecting) return;
+  reconnecting = true; trace('Liaison coupée à ' + new Date().toLocaleTimeString('fr-FR'));
+  for (let i = 1; i <= 8 && wantLink; i++) {
+    setStatus('Liaison coupée : reconnexion ' + i + '/8...', true);
+    try { await wait(1200); await openLink(); reconnecting = false; setStatus('Reconnecté : ' + (device.name || 'Muse')); trace('Reconnecté (essai ' + i + ')'); return; } catch (e) { trace('Essai ' + i + ' : ' + errText(e)); }
+  }
+  reconnecting = false; wantLink = false; source = null; setStatus('Casque perdu. Rallume-le et touche Connecter.', true);
+  if (session) stopSession(true); engine.phase = 'off'; el('btnStart').disabled = true;
+}
 
 // ---------- Démo : un faux cerveau qui monte et descend ----------
 let demoDrive = 0;
 function startDemo() {
-  stopDemo(); if (device && device.gatt && device.gatt.connected) device.gatt.disconnect();
+  stopDemo(); wantLink = false; if (device && device.gatt && device.gatt.connected) device.gatt.disconnect();
   resetChans(); el('btLog').textContent = '';
   let t = 0, beta = 4, alpha = 8, theta = 6, blink = 0, slow = 0, k = 0;
   demoTimer = setInterval(() => {
