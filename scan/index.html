@@ -41,7 +41,7 @@ th,td{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left}
 </head>
 <body>
 <main>
-  <div class="top"><h1>Scanner frontal</h1><span class="mut">Muse 2 · version 2</span></div>
+  <div class="top"><h1>Scanner frontal</h1><span class="mut">Muse 2 · version 3</span></div>
 
   <div id="hud">
     <canvas id="cv"></canvas>
@@ -49,6 +49,7 @@ th,td{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left}
     <div id="readout"></div>
     <div id="clock"></div>
   </div>
+  <button id="btnPage" style="display:none;width:100%;margin-top:10px;padding:18px;font-size:18px;font-weight:700;border-color:#35e0ff">Page tournée</button>
   <div id="tutor"><b>Tuteur</b><span id="tutorTxt">Connecte le casque. Dès que le signal arrive, je scanne ton front pendant 20 secondes, puis je te dis en direct dans quel état tu es.</span></div>
 
   <div class="row">
@@ -61,6 +62,7 @@ th,td{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left}
   <div class="row">
     <select id="selMode">
       <option value="lev">Lévitation : lève le point</option>
+      <option value="lecture">Lecture : 40 min de lecture suivie en direct</option>
       <option value="deep">Deep work : une session pilotée par ton signal</option>
       <option value="etude">Tuteur d'étude : je surveille pendant que tu bosses</option>
     </select>
@@ -150,7 +152,7 @@ function median(arr) {
   return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
 }
 function madSpread(arr, med) { return 1.4826 * median(arr.map(x => Math.abs(x - med))); }
-const PTP_MAX = 150, STD_FLAT = 0.5, EMG_FACTOR = 4;
+let PTP_MAX = 150; const STD_FLAT = 0.5, EMG_FACTOR = 4;
 
 // Lecture d'une trame : renvoie {ok, reason, idx, th, al, be, emg, side:{AF7,AF8}}
 // idx = moyenne des log(bêta / (thêta + alpha)) sur les voies frontales propres.
@@ -308,6 +310,7 @@ function engineTick() {
     b.med += (r.idx - b.med) * 0.0005;
     engine.bars = { th: r.th - b.th, al: r.al - b.al, be: r.be - b.be };
   }
+  if (r.reason === 'mouvement' && engine.reason !== 'mouvement') engine.blinks = (engine.blinks || 0) + 1;
   engine.clean = r.ok; engine.reason = r.reason; engine.raw = r.ok ? { idx: r.idx, th: r.th, al: r.al, be: r.be } : null;
   engine.state = classify(r, engine.zs, b);
 }
@@ -316,7 +319,7 @@ function engineTick() {
 let lastSay = 0;
 function tutorSay(text, force, silent) {
   const now = performance.now();
-  const gap = session && session.mode === 'etude' ? 20000 : session && session.mode === 'deep' ? 25000 : 9000;
+  const gap = session && session.mode === 'etude' ? 20000 : session && session.kind === 'deep' ? 25000 : 9000;
   if (!force && now - lastSay < gap) return false;
   lastSay = now; el('tutorTxt').textContent = text;
   try {
@@ -332,12 +335,13 @@ const LINES = {
   idle: ['Écran en veille. Rallume : vise une cible précise.', 'Trop détendu pour bosser. Engage.'],
   tense: ['Relâche la mâchoire et le front. Force avec l\'attention, pas avec les muscles.'],
   back: ['Voilà. Accroché.', 'Retour en ligne.'],
-  hold: ['Tiens encore.', 'Ne lâche pas, tu y es presque.']
+  hold: ['Tiens encore.', 'Ne lâche pas, tu y es presque.'],
+  read: ['Tu lis des yeux, plus de la tête. Reviens une phrase en arrière.', 'Décroché. Relis la dernière phrase et pose-lui une question.', 'Le fil est parti. Retrouve la dernière idée que tu as vraiment comprise.']
 };
 
 // ---------- Séance ----------
 let session = null, audio = null;
-const DUR = { lev: [[3, '3 min'], [5, '5 min'], [10, '10 min']], deep: [[25, '25 min'], [40, '40 min'], [60, '1 h']], etude: [[25, '25 min'], [45, '45 min'], [90, '1 h 30']] };
+const DUR = { lev: [[3, '3 min'], [5, '5 min'], [10, '10 min']], deep: [[25, '25 min'], [40, '40 min'], [60, '1 h']], lecture: [[25, '25 min'], [40, '40 min'], [60, '1 h']], etude: [[25, '25 min'], [45, '45 min'], [90, '1 h 30']] };
 function modeNow() { const v = el('selMode').value; return DUR[v] ? v : 'lev'; }
 function fillDur() { const m = modeNow(); el('selDur').innerHTML = DUR[m].map((d, i) => '<option value="' + d[0] + '"' + (i === 1 && m !== 'etude' ? ' selected' : '') + '>' + d[1] + '</option>').join(''); }
 function startAudio() {
@@ -377,12 +381,14 @@ function startSession() {
   const mode = modeNow(), min = parseFloat(el('selDur').value) || 5;
   session = { mode, dur: min * 60, t0: performance.now(), thr: 0.4, palier: 0, hold: 0, dip: 0, best: 0, stuck: 0,
     clean: 0, total: 0, above: 0, st: {}, drops: 0, low: 0, inDrop: false, run: 0, bestRun: 0, laserT: 0, flash: 0,
-    sub: mode === 'deep' ? 'ignite' : '', subT0: performance.now(), workT0: 0, work: [], rebased: false, dropDelay: 8, alerts: [], roll: [], lastReset: -1e9, lastAdapt: performance.now(), resets: 0, stage: 0, bins: [], bin: { sum: 0, n: 0, tot: 0 } };
+    kind: mode === 'lecture' ? 'deep' : mode, reading: mode === 'lecture', pages: [], stalled: false, blink0: engine.blinks || 0,
+    sub: mode === 'deep' ? 'ignite' : mode === 'lecture' ? 'work' : '', subT0: performance.now(), workT0: mode === 'lecture' ? performance.now() : 0, work: [], rebased: false, dropDelay: 8, alerts: [], roll: [], lastReset: -1e9, lastAdapt: performance.now(), resets: 0, stage: 0, bins: [], bin: { sum: 0, n: 0, tot: 0 } };
+  PTP_MAX = mode === 'lecture' ? 220 : 150; el('btnPage').style.display = mode === 'lecture' ? 'block' : 'none'; el('btnPage').textContent = 'Page tournée';
   startAudio();
   try { if (navigator.wakeLock && navigator.wakeLock.request) navigator.wakeLock.request('screen').catch(() => {}); } catch (e) {}
   el('btnStart').disabled = true; el('btnStop').disabled = false; el('selMode').disabled = true; el('selDur').disabled = true;
   el('results').innerHTML = '<span class="mut">Séance en cours.</span>';
-  tutorSay(mode === 'lev' ? 'Lève le point au-dessus de la ligne avec ta pensée, et tiens-le. Calcul, détail fixé, question précise : cherche ce qui le fait monter.' : mode === 'deep' ? 'Allumage. Fixe le point et lève-le au-dessus de la ligne, huit secondes. Ensuite tu travailles et le son te suit.' : 'Travaille. Pose le téléphone à côté. Je te préviens seulement si tu décroches.', true);
+  tutorSay(mode === 'lev' ? 'Lève le point au-dessus de la ligne avec ta pensée, et tiens-le. Calcul, détail fixé, question précise : cherche ce qui le fait monter.' : mode === 'lecture' ? 'Lecture. Ouvre ton livre et lis. Touche Page tournée à chaque page. Le son te suit, je parle seulement si tu décroches.' : mode === 'deep' ? 'Allumage. Fixe le point et lève-le au-dessus de la ligne, huit secondes. Ensuite tu travailles et le son te suit.' : 'Travaille. Pose le téléphone à côté. Je te préviens seulement si tu décroches.', true);
 }
 function needHold(p) { return 8 + 4 * p; }
 function sessionTick() {
@@ -411,11 +417,11 @@ function sessionTick() {
     }
   } else if (st === 'TENSION') { s.tens = (s.tens || 0) + dt; if (s.tens > 3) { if (tutorSay(pick(LINES.tense))) s.tens = 0; } }
   if (s.flash > 0) s.flash--;
-  if (s.mode === 'deep') deepTick(s, dt, performance.now());
+  if (s.kind === 'deep') deepTick(s, dt, performance.now());
   const pos = Math.max(0.04, Math.min(0.96, 0.5 + engine.zs / 5));
   const guided = s.mode === 'lev' || s.sub === 'ignite' || s.sub === 'reset';
   setTone(pos, guided && engine.clean);
-  setNoise(Math.max(0, Math.min(1, 0.5 + engine.zs / 3)), s.mode === 'deep' && s.sub === 'work');
+  setNoise(Math.max(0, Math.min(1, 0.5 + engine.zs / 3)), s.kind === 'deep' && s.sub === 'work');
   if (el_s >= s.dur) stopSession(false);
 }
 // Deep work : allumage, travail suivi par le son, recharge seulement quand le signal le demande.
@@ -439,11 +445,11 @@ function deepTick(s, dt, now) {
   if (!clean || !engine.raw) return;
   if (!s.rebased) {
     s.work.push(engine.raw);
-    if ((now - s.workT0) / 1000 >= 180 && s.work.length >= 120) {
+    if ((now - s.workT0) / 1000 >= (s.reading ? 120 : 180) && s.work.length >= 120) {
       const b = engine.base, idxs = s.work.map(w => w.idx), med = median(idxs);
       b.med = med; b.spread = Math.max(0.18, madSpread(idxs, med)); b.th = median(s.work.map(w => w.th)); b.al = median(s.work.map(w => w.al)); b.be = median(s.work.map(w => w.be));
       engine.zs = 0; s.rebased = true; s.roll = []; s.low = 0; s.stage = 0;
-      tutorSay('Calé sur ton rythme de travail. À partir de maintenant je te compare à toi en train de bosser.', true, true);
+      tutorSay(s.reading ? 'Calé sur ton rythme de lecture. À partir de maintenant je te compare à toi en train de lire.' : 'Calé sur ton rythme de travail. À partir de maintenant je te compare à toi en train de bosser.', true, true);
     }
     return;
   }
@@ -451,7 +457,11 @@ function deepTick(s, dt, now) {
   const frac = s.roll.length ? s.roll.filter(r => r.f).length / s.roll.length : 1;
   if (zs < -0.5) s.low += dt; else if (zs > -0.2) { s.low = 0; s.stage = 0; }
   if (s.stage === 0 && s.low >= s.dropDelay) { s.stage = 1; s.drops++; s.alerts.push(now); chime(330); }
-  if (s.stage === 1 && s.low >= s.dropDelay + 12) { s.stage = 2; tutorSay(engine.state === 'BROUILLARD' ? pick(LINES.fog) : pick(LINES.drop), true); }
+  if (s.stage === 1 && s.low >= s.dropDelay + 12) { s.stage = 2; tutorSay(s.reading ? pick(LINES.read) : engine.state === 'BROUILLARD' ? pick(LINES.fog) : pick(LINES.drop), true); }
+  if (s.reading && s.pages.length >= 4 && !s.stalled) {
+    const iv = []; for (let i = 1; i < s.pages.length; i++) iv.push(s.pages[i] - s.pages[i - 1]);
+    if (now - s.pages[s.pages.length - 1] > Math.max(60000, 2.2 * median(iv))) { s.stalled = true; chime(300); tutorSay('Même page depuis longtemps. Tu lis, ou tu relis sans lire ?', true); }
+  }
   if (now - s.lastAdapt >= 120000) {
     const recent = s.alerts.filter(t => now - t < 120000).length;
     if (recent > 3) s.dropDelay = Math.min(14, s.dropDelay + 2); else if (recent === 0 && frac > 0.6) s.dropDelay = Math.max(5, s.dropDelay - 1);
@@ -459,30 +469,31 @@ function deepTick(s, dt, now) {
   }
   if (s.roll.length >= 240 && frac < 0.3 && now - s.lastReset > 240000) {
     s.sub = 'reset'; s.subT0 = now; s.lastReset = now; s.resets++; chime(440);
-    tutorSay('Recharge : trente secondes. Fixe le point, souffle lent. Rien d\'autre.', true);
+    tutorSay(s.reading ? 'Stop trente secondes. Ferme le livre et dis en une phrase ce que tu viens de lire. Puis reprends.' : 'Recharge : trente secondes. Fixe le point, souffle lent. Rien d\'autre.', true);
   }
 }
 function stopSession(aborted) {
-  const s = session; if (!s) return; session = null; stopAudio();
+  const s = session; if (!s) return; session = null; stopAudio(); PTP_MAX = 150; el('btnPage').style.display = 'none';
   try { if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel(); } catch (e) {}
   el('btnStart').disabled = engine.phase !== 'live'; el('btnStop').disabled = true; el('selMode').disabled = false; el('selDur').disabled = false;
   const cleanS = s.clean * 0.25, foc = ((s.st['LASER'] || 0) + (s.st['VERROUILLÉ'] || 0));
   const res = { date: new Date().toISOString(), mode: s.mode, min: Math.round((performance.now() - s.t0) / 6000) / 10, focus: cleanS ? Math.round(100 * foc / cleanS) : null,
     laser: cleanS ? Math.round(100 * (s.st['LASER'] || 0) / cleanS) : null, palier: s.palier, best: Math.round(s.best), bestRun: Math.round(s.bestRun), drops: s.drops,
     usable: s.total ? Math.round(100 * s.clean / s.total) : 0, demo: source === 'demo', aborted: !!aborted,
-    focusMin: Math.round(foc / 6) / 10, resets: s.resets, bins: s.bins.slice(0, 200), delay: s.dropDelay };
+    focusMin: Math.round(foc / 6) / 10, pages: s.pages.length, blinks: Math.max(0, (engine.blinks || 0) - s.blink0), resets: s.resets, bins: s.bins.slice(0, 200), delay: s.dropDelay };
   renderResults(res);
   if (cleanS > 30) { saveHistory(res); renderHistory(); }
-  tutorSay(s.mode === 'lev' ? 'Séance terminée. Palier ' + s.palier + '.' : s.mode === 'deep' ? 'Session terminée. ' + res.focusMin + ' minutes en focus.' : 'Séance terminée. ' + s.drops + ' décrochages.', true);
+  tutorSay(s.mode === 'lev' ? 'Séance terminée. Palier ' + s.palier + '.' : s.kind === 'deep' ? 'Session terminée. ' + res.focusMin + ' minutes en focus.' : 'Séance terminée. ' + s.drops + ' décrochages.', true);
 }
 function renderResults(r) {
   const pc = v => v === null ? '...' : v + ' %';
   let html = '';
-  if (r.mode === 'deep') {
+  if (r.mode === 'deep' || r.mode === 'lecture') {
     const colOf = v => v === null ? '#1a2633' : v >= 1.2 ? '#fff3d6' : v >= 0.4 ? '#35e0ff' : v > -0.4 ? '#5b8cff' : '#6b7d8c';
     html += '<div>Minutes en focus</div><div class="big">' + r.focusMin + ' <span class="mut">sur ' + r.min + '</span></div>';
     if (r.bins && r.bins.length) html += '<div style="display:flex;height:18px;border-radius:6px;overflow:hidden;margin:6px 0 2px">' + r.bins.map(v => '<div style="flex:1;background:' + colOf(v) + '"></div>').join('') + '</div><div class="mut" style="margin-bottom:8px">Ta session, de gauche à droite, par tranches de 30 secondes. Clair : au-dessus de ton rythme. Gris : décroché. Sombre : pas de signal.</div>';
     html += '<table><tr><td>Décrochages</td><td>' + r.drops + '</td></tr><tr><td>Recharges de 30 s déclenchées</td><td>' + r.resets + '</td></tr><tr><td>Plus longue série en focus</td><td>' + r.bestRun + ' s</td></tr>';
+    if (r.mode === 'lecture') html += '<tr><td>Pages tournées</td><td>' + r.pages + (r.pages && r.min ? ' (une toutes les ' + Math.round(r.min * 60 / r.pages) + ' s)' : '') + '</td></tr><tr><td>Clignements et mouvements (indicatif)</td><td>' + (r.min ? Math.round(r.blinks / r.min) : 0) + ' par min</td></tr>';
   } else if (r.mode === 'lev') html += '<div>Palier atteint</div><div class="big">' + r.palier + '</div><table><tr><td>Plus longue tenue au-dessus de la ligne</td><td>' + r.best + ' s</td></tr>';
   else html += '<div>Décrochages</div><div class="big">' + r.drops + '</div><table><tr><td>Plus longue série en focus</td><td>' + r.bestRun + ' s</td></tr>';
   html += '<tr><td>Temps en VERROUILLÉ ou LASER</td><td>' + pc(r.focus) + '</td></tr><tr><td>dont LASER</td><td>' + pc(r.laser) + '</td></tr><tr><td>Signal exploitable</td><td>' + r.usable + ' %</td></tr></table>';
@@ -497,7 +508,7 @@ function renderHistory() {
   let html = '<table><tr><th>Date</th><th>Mode</th><th>Résultat</th><th>Focus</th></tr>';
   for (const e of h.slice(-10).reverse()) {
     const d = new Date(e.date);
-    html += '<tr><td>' + d.toLocaleDateString('fr-FR') + ' ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) + '</td><td>' + (e.mode === 'lev' ? 'Lévitation' : e.mode === 'deep' ? 'Deep work' : 'Étude') + (e.demo ? ' (démo)' : '') + '</td><td>' + (e.mode === 'lev' ? 'palier ' + e.palier : e.mode === 'deep' ? e.focusMin + ' min focus' : e.drops + ' décrochages') + '</td><td>' + (e.focus === null ? '...' : e.focus + ' %') + '</td></tr>';
+    html += '<tr><td>' + d.toLocaleDateString('fr-FR') + ' ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) + '</td><td>' + (e.mode === 'lev' ? 'Lévitation' : e.mode === 'deep' ? 'Deep work' : e.mode === 'lecture' ? 'Lecture' : 'Étude') + (e.demo ? ' (démo)' : '') + '</td><td>' + (e.mode === 'lev' ? 'palier ' + e.palier : (e.mode === 'deep' || e.mode === 'lecture') ? e.focusMin + ' min focus' : e.drops + ' décrochages') + '</td><td>' + (e.focus === null ? '...' : e.focus + ' %') + '</td></tr>';
   }
   el('history').innerHTML = html + '</table>';
 }
@@ -515,7 +526,7 @@ function hudText() {
     ro = 'NIVEAU ' + f(engine.zs) + '\nθ ' + f(engine.bars.th) + '  α ' + f(engine.bars.al) + '  β ' + f(engine.bars.be);
     if (session && session.mode === 'lev') ro += '\nPALIER ' + session.palier + '  TENUE ' + session.hold.toFixed(0) + '/' + needHold(session.palier) + ' s';
     if (session && session.mode === 'etude') ro += '\nDÉCROCHAGES ' + session.drops;
-    if (session && session.mode === 'deep') ro += '\n' + (session.sub === 'ignite' ? 'ALLUMAGE ' + session.hold.toFixed(0) + '/8 s' : session.sub === 'reset' ? 'RECHARGE' : 'TRAVAIL') + '  DÉCROCHAGES ' + session.drops;
+    if (session && session.kind === 'deep') ro += '\n' + (session.reading ? 'PAGES ' + session.pages.length + '  ' : '') + (session.sub === 'ignite' ? 'ALLUMAGE ' + session.hold.toFixed(0) + '/8 s' : session.sub === 'reset' ? 'RECHARGE' : 'TRAVAIL') + '  DÉCROCHAGES ' + session.drops;
   }
   el('readout').textContent = ro;
   el('clock').textContent = session ? fmt(session.dur - (performance.now() - session.t0) / 1000) : '';
@@ -586,6 +597,7 @@ el('btnDemo').addEventListener('click', startDemo);
 el('btnStart').addEventListener('click', startSession);
 el('btnStop').addEventListener('click', () => stopSession(true));
 el('selMode').addEventListener('change', fillDur);
+el('btnPage').addEventListener('click', () => { if (session && session.reading) { session.pages.push(performance.now()); session.stalled = false; el('btnPage').textContent = 'Page tournée (' + session.pages.length + ')'; } });
 fillDur(); renderHistory();
 setInterval(tick, 250);
 if (typeof requestAnimationFrame !== 'undefined') requestAnimationFrame(draw);
