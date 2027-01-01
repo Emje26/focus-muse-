@@ -51,7 +51,7 @@ ol{margin:0;padding-left:20px}
 <body>
 <main>
   <h1>Focus Muse 2 : la barre</h1>
-  <p class="mut">Tu bouges une barre avec ton état mental, sur commande : FOCUS la fait monter, RELÂCHE la fait descendre. Puis tu refais la même chose à l'aveugle.</p>
+  <p class="mut">Tu bouges une barre avec ton état mental, sur commande : FOCUS la fait monter, RELÂCHE la fait descendre. Puis tu refais la même chose à l'aveugle. <span class="tag">version 2</span></p>
 
   <section class="panel">
     <h2>1. Connexion</h2>
@@ -60,6 +60,7 @@ ol{margin:0;padding-left:20px}
       <button id="btnDemo">Démo sans casque (signal simulé)</button>
       <span id="status" class="mut">Non connecté</span>
     </div>
+    <pre id="btLog" class="mut" style="white-space:pre-wrap;margin:8px 0 0"></pre>
     <div class="dots">
       <span class="dot" id="q-TP9"><i></i>Oreille gauche</span>
       <span class="dot" id="q-AF7"><i></i>Front gauche</span>
@@ -68,7 +69,6 @@ ol{margin:0;padding-left:20px}
     </div>
     <canvas id="trace" width="820" height="110"></canvas>
     <p class="mut" style="margin-top:8px">Attends que les deux points du front soient verts avant de lancer. Rouge : mauvais contact ou mouvement.</p>
-    <pre id="btLog" class="mut" style="white-space:pre-wrap;margin:8px 0 0"></pre>
   </section>
 
   <section class="panel">
@@ -294,7 +294,7 @@ function lastWindow(name, len) {
 }
 
 // ---------- Bluetooth Muse ----------
-const SVC = 0xfe8d;
+const SVC = '0000fe8d-0000-1000-8000-00805f9b34fb';
 const CTRL = '273e0001-4c4d-454d-96be-f03bac821358';
 const EEG = { TP9: '273e0003-4c4d-454d-96be-f03bac821358', AF7: '273e0004-4c4d-454d-96be-f03bac821358', AF8: '273e0005-4c4d-454d-96be-f03bac821358', TP10: '273e0006-4c4d-454d-96be-f03bac821358' };
 let device = null, ctrlChar = null, demoTimer = null, source = null, demoTarget = null;
@@ -308,26 +308,41 @@ async function sendCmd(cmd) {
   await ctrlChar.writeValue(data);
 }
 
+function errText(e) {
+  if (e && typeof e === 'object') return (e.name ? e.name + ' : ' : '') + (e.message || String(e));
+  return 'code ' + String(e);
+}
+async function findService(gatt) {
+  let last = null;
+  for (const id of [SVC, 'fe8d', 0xfe8d]) { try { return await gatt.getPrimaryService(id); } catch (e) { last = e; } }
+  throw last;
+}
 async function connectMuse() {
   if (!navigator.bluetooth) { setStatus('Bluetooth indisponible dans ce navigateur. Sur Mac : Chrome. Sur iPhone : Bluefy.', true); return; }
+  let stepName = 'recherche du casque';
   try {
     stopDemo();
     el('btLog').textContent = '';
-    trace('Journal de connexion (barre, version 1)');
+    trace('Journal de connexion (barre, version 2)');
     setStatus('Recherche du casque...');
     trace('1. Recherche du casque');
-    device = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: 'Muse' }, { services: [SVC] }], optionalServices: [SVC] });
+    device = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: 'Muse' }], optionalServices: [SVC] });
     trace('2. Casque choisi : ' + (device.name || '?'));
     device.addEventListener('gattserverdisconnected', onDisconnect);
     setStatus('Connexion à ' + (device.name || 'Muse') + '...');
+    stepName = 'ouverture de la liaison';
     const gatt = await device.gatt.connect();
     trace('3. Liaison Bluetooth ouverte');
-    const svc = await gatt.getPrimaryService(SVC);
+    await wait(300);
+    stepName = 'recherche du service Muse';
+    const svc = await findService(gatt);
     trace('4. Service Muse trouvé');
+    stepName = 'canal de commande';
     ctrlChar = await svc.getCharacteristic(CTRL);
     trace('5. Canal de commande trouvé');
     resetChans();
     for (const name of NAMES) {
+      stepName = 'écoute du capteur ' + name;
       const ch = await svc.getCharacteristic(EEG[name]);
       await ch.startNotifications();
       ch.addEventListener('characteristicvaluechanged', ev => {
@@ -336,6 +351,7 @@ async function connectMuse() {
       });
       trace('6. Écoute de ' + name + ' active');
     }
+    stepName = 'commandes de démarrage';
     for (const cmd of ['h', 'p21', 's', 'd']) { await sendCmd(cmd); await wait(150); }
     trace('7. Commandes de démarrage envoyées');
     setTimeout(() => trace(chans.AF7.n > 0 ? '8. Données EEG reçues, tout fonctionne' : '8. Aucune donnée EEG reçue après 3 s'), 3000);
@@ -343,8 +359,14 @@ async function connectMuse() {
     setStatus('Connecté : ' + (device.name || 'Muse'));
     el('btnStart').disabled = false;
   } catch (e) {
-    setStatus('Connexion impossible : ' + (e && e.message ? e.message : e), true);
-    trace('ERREUR : ' + (e && e.name ? e.name + ' : ' : '') + (e && e.message ? e.message : e));
+    const txt = errText(e);
+    setStatus('Connexion impossible (' + stepName + ') : ' + txt, true);
+    trace('ERREUR pendant : ' + stepName + ' -> ' + txt);
+    if (stepName === 'recherche du casque' && (e === 2 || e === '2')) {
+      trace('Code 2 de Bluefy : la recherche s\'est fermée sans casque utilisable.');
+      trace('À vérifier : Bluetooth allumé ; Bluefy autorisé dans Réglages > Confidentialité > Bluetooth ;');
+      trace('appli Muse et Mind Monitor fermées ; casque éteint puis rallumé ; puis choisis « Muse-... » dans la liste.');
+    }
   }
 }
 function onDisconnect() {
