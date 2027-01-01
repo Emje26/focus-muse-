@@ -41,7 +41,7 @@ th,td{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left}
 </head>
 <body>
 <main>
-  <div class="top"><h1>Scanner frontal</h1><span class="mut">Muse 2 · version 1</span></div>
+  <div class="top"><h1>Scanner frontal</h1><span class="mut">Muse 2 · version 2</span></div>
 
   <div id="hud">
     <canvas id="cv"></canvas>
@@ -61,6 +61,7 @@ th,td{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left}
   <div class="row">
     <select id="selMode">
       <option value="lev">Lévitation : lève le point</option>
+      <option value="deep">Deep work : une session pilotée par ton signal</option>
       <option value="etude">Tuteur d'étude : je surveille pendant que tu bosses</option>
     </select>
     <select id="selDur"></select>
@@ -307,19 +308,19 @@ function engineTick() {
     b.med += (r.idx - b.med) * 0.0005;
     engine.bars = { th: r.th - b.th, al: r.al - b.al, be: r.be - b.be };
   }
-  engine.clean = r.ok; engine.reason = r.reason;
+  engine.clean = r.ok; engine.reason = r.reason; engine.raw = r.ok ? { idx: r.idx, th: r.th, al: r.al, be: r.be } : null;
   engine.state = classify(r, engine.zs, b);
 }
 
 // ---------- Tuteur (voix + texte) ----------
 let lastSay = 0;
-function tutorSay(text, force) {
+function tutorSay(text, force, silent) {
   const now = performance.now();
-  const gap = session && session.mode === 'etude' ? 20000 : 9000;
+  const gap = session && session.mode === 'etude' ? 20000 : session && session.mode === 'deep' ? 25000 : 9000;
   if (!force && now - lastSay < gap) return false;
   lastSay = now; el('tutorTxt').textContent = text;
   try {
-    if (el('chkVoice').checked && typeof speechSynthesis !== 'undefined') { const u = new SpeechSynthesisUtterance(text); u.lang = 'fr-FR'; speechSynthesis.cancel(); speechSynthesis.speak(u); }
+    if (!silent && el('chkVoice').checked && typeof speechSynthesis !== 'undefined') { const u = new SpeechSynthesisUtterance(text); u.lang = 'fr-FR'; speechSynthesis.cancel(); speechSynthesis.speak(u); }
   } catch (e) {}
   return true;
 }
@@ -336,20 +337,34 @@ const LINES = {
 
 // ---------- Séance ----------
 let session = null, audio = null;
-const DUR = { lev: [[3, '3 min'], [5, '5 min'], [10, '10 min']], etude: [[25, '25 min'], [45, '45 min'], [90, '1 h 30']] };
-function fillDur() { const m = el('selMode').value === 'etude' ? 'etude' : 'lev'; el('selDur').innerHTML = DUR[m].map((d, i) => '<option value="' + d[0] + '"' + (i === 1 && m === 'lev' ? ' selected' : '') + '>' + d[1] + '</option>').join(''); }
+const DUR = { lev: [[3, '3 min'], [5, '5 min'], [10, '10 min']], deep: [[25, '25 min'], [40, '40 min'], [60, '1 h']], etude: [[25, '25 min'], [45, '45 min'], [90, '1 h 30']] };
+function modeNow() { const v = el('selMode').value; return DUR[v] ? v : 'lev'; }
+function fillDur() { const m = modeNow(); el('selDur').innerHTML = DUR[m].map((d, i) => '<option value="' + d[0] + '"' + (i === 1 && m !== 'etude' ? ' selected' : '') + '>' + d[1] + '</option>').join(''); }
 function startAudio() {
   try {
     const Ctx = window.AudioContext || window.webkitAudioContext; if (!Ctx) return;
     const ctx = new Ctx(), gain = ctx.createGain(), osc = ctx.createOscillator();
     gain.gain.value = 0; osc.type = 'sine'; osc.frequency.value = 220; osc.connect(gain); gain.connect(ctx.destination); osc.start();
     audio = { ctx, gain, osc };
+    try {
+      const len = ctx.sampleRate * 4, buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0); let last = 0;
+      for (let i = 0; i < len; i++) { last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02; d[i] = last * 3.5; }
+      const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+      const filt = ctx.createBiquadFilter(); filt.type = 'lowpass'; filt.frequency.value = 600;
+      const ng = ctx.createGain(); ng.gain.value = 0; src.connect(filt); filt.connect(ng); ng.connect(ctx.destination); src.start();
+      audio.noise = { filt, gain: ng };
+    } catch (e) {}
   } catch (e) { audio = null; }
 }
 function setTone(pos, on) {
   if (!audio) return; const t = audio.ctx.currentTime;
   audio.osc.frequency.setTargetAtTime(170 + 380 * pos, t, 0.12);
   audio.gain.gain.setTargetAtTime(on && el('chkSound').checked ? 0.05 + 0.07 * pos : 0, t, 0.12);
+}
+function setNoise(level, on) {
+  if (!audio || !audio.noise) return; const t = audio.ctx.currentTime;
+  audio.noise.filt.frequency.setTargetAtTime(220 + 900 * level, t, 0.6);
+  audio.noise.gain.gain.setTargetAtTime(on && el('chkSound').checked ? 0.10 + 0.32 * level : 0, t, 0.6);
 }
 function chime(f) {
   if (!audio || !el('chkSound').checked) return;
@@ -359,14 +374,15 @@ function stopAudio() { if (audio) { try { audio.ctx.close(); } catch (e) {} audi
 
 function startSession() {
   if (engine.phase !== 'live') return;
-  const mode = el('selMode').value === 'etude' ? 'etude' : 'lev', min = parseFloat(el('selDur').value) || 5;
+  const mode = modeNow(), min = parseFloat(el('selDur').value) || 5;
   session = { mode, dur: min * 60, t0: performance.now(), thr: 0.4, palier: 0, hold: 0, dip: 0, best: 0, stuck: 0,
-    clean: 0, total: 0, above: 0, st: {}, drops: 0, low: 0, inDrop: false, run: 0, bestRun: 0, laserT: 0, flash: 0 };
+    clean: 0, total: 0, above: 0, st: {}, drops: 0, low: 0, inDrop: false, run: 0, bestRun: 0, laserT: 0, flash: 0,
+    sub: mode === 'deep' ? 'ignite' : '', subT0: performance.now(), workT0: 0, work: [], rebased: false, dropDelay: 8, alerts: [], roll: [], lastReset: -1e9, lastAdapt: performance.now(), resets: 0, stage: 0, bins: [], bin: { sum: 0, n: 0, tot: 0 } };
   startAudio();
   try { if (navigator.wakeLock && navigator.wakeLock.request) navigator.wakeLock.request('screen').catch(() => {}); } catch (e) {}
   el('btnStart').disabled = true; el('btnStop').disabled = false; el('selMode').disabled = true; el('selDur').disabled = true;
   el('results').innerHTML = '<span class="mut">Séance en cours.</span>';
-  tutorSay(mode === 'lev' ? 'Lève le point au-dessus de la ligne avec ta pensée, et tiens-le. Calcul, détail fixé, question précise : cherche ce qui le fait monter.' : 'Travaille. Pose le téléphone à côté. Je te préviens seulement si tu décroches.', true);
+  tutorSay(mode === 'lev' ? 'Lève le point au-dessus de la ligne avec ta pensée, et tiens-le. Calcul, détail fixé, question précise : cherche ce qui le fait monter.' : mode === 'deep' ? 'Allumage. Fixe le point et lève-le au-dessus de la ligne, huit secondes. Ensuite tu travailles et le son te suit.' : 'Travaille. Pose le téléphone à côté. Je te préviens seulement si tu décroches.', true);
 }
 function needHold(p) { return 8 + 4 * p; }
 function sessionTick() {
@@ -389,15 +405,62 @@ function sessionTick() {
       } else if (s.hold > needHold(s.palier) * 0.6) tutorSay(pick(LINES.hold));
       if (s.stuck > 40 && s.thr > 0.25) { s.thr = Math.max(0.2, s.thr - 0.1); s.stuck = 0; }
       if (st === 'LASER') { s.laserT += dt; if (s.laserT > 3) { if (tutorSay(pick(LINES.laser))) s.laserT = -6; } } else s.laserT = 0;
-    } else {
+    } else if (s.mode === 'etude') {
       if (engine.zs < -0.4) { s.low += dt; if (s.low >= 8 && !s.inDrop) { s.inDrop = true; s.drops++; chime(300); tutorSay(st === 'BROUILLARD' ? pick(LINES.fog) : pick(LINES.idle), true); } }
       else { if (s.inDrop && engine.zs > 0.2) { s.inDrop = false; tutorSay(pick(LINES.back)); } if (engine.zs > -0.2) s.low = 0; }
     }
   } else if (st === 'TENSION') { s.tens = (s.tens || 0) + dt; if (s.tens > 3) { if (tutorSay(pick(LINES.tense))) s.tens = 0; } }
   if (s.flash > 0) s.flash--;
+  if (s.mode === 'deep') deepTick(s, dt, performance.now());
   const pos = Math.max(0.04, Math.min(0.96, 0.5 + engine.zs / 5));
-  setTone(pos, s.mode === 'lev' && engine.clean);
+  const guided = s.mode === 'lev' || s.sub === 'ignite' || s.sub === 'reset';
+  setTone(pos, guided && engine.clean);
+  setNoise(Math.max(0, Math.min(1, 0.5 + engine.zs / 3)), s.mode === 'deep' && s.sub === 'work');
   if (el_s >= s.dur) stopSession(false);
+}
+// Deep work : allumage, travail suivi par le son, recharge seulement quand le signal le demande.
+function deepTick(s, dt, now) {
+  const clean = engine.clean, zs = engine.zs;
+  s.bin.tot++; if (clean) { s.bin.sum += zs; s.bin.n++; }
+  if (s.bin.tot >= 120) { s.bins.push(s.bin.n >= 30 ? s.bin.sum / s.bin.n : null); s.bin = { sum: 0, n: 0, tot: 0 }; }
+  if (s.sub === 'ignite') {
+    const t = (now - s.subT0) / 1000;
+    if (clean && zs >= s.thr) s.hold += dt; else if (clean) s.hold = Math.max(0, s.hold - dt);
+    if (s.hold >= 8 || t >= 90) {
+      s.sub = 'work'; s.subT0 = now; s.workT0 = now; s.hold = 0; chime(720);
+      tutorSay(t >= 90 ? 'On y va quand même. Travaille, je te suis.' : 'Allumé. Travaille. Le son reste plein tant que tu es dedans.', true);
+    }
+    return;
+  }
+  if (s.sub === 'reset') {
+    if ((now - s.subT0) / 1000 >= 30) { s.sub = 'work'; s.subT0 = now; s.low = 0; s.stage = 0; s.roll = []; chime(720); tutorSay('Reprends.', true); }
+    return;
+  }
+  if (!clean || !engine.raw) return;
+  if (!s.rebased) {
+    s.work.push(engine.raw);
+    if ((now - s.workT0) / 1000 >= 180 && s.work.length >= 120) {
+      const b = engine.base, idxs = s.work.map(w => w.idx), med = median(idxs);
+      b.med = med; b.spread = Math.max(0.18, madSpread(idxs, med)); b.th = median(s.work.map(w => w.th)); b.al = median(s.work.map(w => w.al)); b.be = median(s.work.map(w => w.be));
+      engine.zs = 0; s.rebased = true; s.roll = []; s.low = 0; s.stage = 0;
+      tutorSay('Calé sur ton rythme de travail. À partir de maintenant je te compare à toi en train de bosser.', true, true);
+    }
+    return;
+  }
+  s.roll.push({ t: now, f: zs >= 0 }); while (s.roll.length && now - s.roll[0].t > 120000) s.roll.shift();
+  const frac = s.roll.length ? s.roll.filter(r => r.f).length / s.roll.length : 1;
+  if (zs < -0.5) s.low += dt; else if (zs > -0.2) { s.low = 0; s.stage = 0; }
+  if (s.stage === 0 && s.low >= s.dropDelay) { s.stage = 1; s.drops++; s.alerts.push(now); chime(330); }
+  if (s.stage === 1 && s.low >= s.dropDelay + 12) { s.stage = 2; tutorSay(engine.state === 'BROUILLARD' ? pick(LINES.fog) : pick(LINES.drop), true); }
+  if (now - s.lastAdapt >= 120000) {
+    const recent = s.alerts.filter(t => now - t < 120000).length;
+    if (recent > 3) s.dropDelay = Math.min(14, s.dropDelay + 2); else if (recent === 0 && frac > 0.6) s.dropDelay = Math.max(5, s.dropDelay - 1);
+    s.lastAdapt = now;
+  }
+  if (s.roll.length >= 240 && frac < 0.3 && now - s.lastReset > 240000) {
+    s.sub = 'reset'; s.subT0 = now; s.lastReset = now; s.resets++; chime(440);
+    tutorSay('Recharge : trente secondes. Fixe le point, souffle lent. Rien d\'autre.', true);
+  }
 }
 function stopSession(aborted) {
   const s = session; if (!s) return; session = null; stopAudio();
@@ -406,15 +469,21 @@ function stopSession(aborted) {
   const cleanS = s.clean * 0.25, foc = ((s.st['LASER'] || 0) + (s.st['VERROUILLÉ'] || 0));
   const res = { date: new Date().toISOString(), mode: s.mode, min: Math.round((performance.now() - s.t0) / 6000) / 10, focus: cleanS ? Math.round(100 * foc / cleanS) : null,
     laser: cleanS ? Math.round(100 * (s.st['LASER'] || 0) / cleanS) : null, palier: s.palier, best: Math.round(s.best), bestRun: Math.round(s.bestRun), drops: s.drops,
-    usable: s.total ? Math.round(100 * s.clean / s.total) : 0, demo: source === 'demo', aborted: !!aborted };
+    usable: s.total ? Math.round(100 * s.clean / s.total) : 0, demo: source === 'demo', aborted: !!aborted,
+    focusMin: Math.round(foc / 6) / 10, resets: s.resets, bins: s.bins.slice(0, 200), delay: s.dropDelay };
   renderResults(res);
   if (cleanS > 30) { saveHistory(res); renderHistory(); }
-  tutorSay(s.mode === 'lev' ? 'Séance terminée. Palier ' + s.palier + '.' : 'Séance terminée. ' + s.drops + ' décrochages.', true);
+  tutorSay(s.mode === 'lev' ? 'Séance terminée. Palier ' + s.palier + '.' : s.mode === 'deep' ? 'Session terminée. ' + res.focusMin + ' minutes en focus.' : 'Séance terminée. ' + s.drops + ' décrochages.', true);
 }
 function renderResults(r) {
   const pc = v => v === null ? '...' : v + ' %';
   let html = '';
-  if (r.mode === 'lev') html += '<div>Palier atteint</div><div class="big">' + r.palier + '</div><table><tr><td>Plus longue tenue au-dessus de la ligne</td><td>' + r.best + ' s</td></tr>';
+  if (r.mode === 'deep') {
+    const colOf = v => v === null ? '#1a2633' : v >= 1.2 ? '#fff3d6' : v >= 0.4 ? '#35e0ff' : v > -0.4 ? '#5b8cff' : '#6b7d8c';
+    html += '<div>Minutes en focus</div><div class="big">' + r.focusMin + ' <span class="mut">sur ' + r.min + '</span></div>';
+    if (r.bins && r.bins.length) html += '<div style="display:flex;height:18px;border-radius:6px;overflow:hidden;margin:6px 0 2px">' + r.bins.map(v => '<div style="flex:1;background:' + colOf(v) + '"></div>').join('') + '</div><div class="mut" style="margin-bottom:8px">Ta session, de gauche à droite, par tranches de 30 secondes. Clair : au-dessus de ton rythme. Gris : décroché. Sombre : pas de signal.</div>';
+    html += '<table><tr><td>Décrochages</td><td>' + r.drops + '</td></tr><tr><td>Recharges de 30 s déclenchées</td><td>' + r.resets + '</td></tr><tr><td>Plus longue série en focus</td><td>' + r.bestRun + ' s</td></tr>';
+  } else if (r.mode === 'lev') html += '<div>Palier atteint</div><div class="big">' + r.palier + '</div><table><tr><td>Plus longue tenue au-dessus de la ligne</td><td>' + r.best + ' s</td></tr>';
   else html += '<div>Décrochages</div><div class="big">' + r.drops + '</div><table><tr><td>Plus longue série en focus</td><td>' + r.bestRun + ' s</td></tr>';
   html += '<tr><td>Temps en VERROUILLÉ ou LASER</td><td>' + pc(r.focus) + '</td></tr><tr><td>dont LASER</td><td>' + pc(r.laser) + '</td></tr><tr><td>Signal exploitable</td><td>' + r.usable + ' %</td></tr></table>';
   if (r.usable < 50) html += '<p class="mut" style="margin:8px 0 0">Moins de la moitié du signal était propre : replace le bandeau et bouge moins, sinon les chiffres ne veulent pas dire grand-chose.</p>';
@@ -428,7 +497,7 @@ function renderHistory() {
   let html = '<table><tr><th>Date</th><th>Mode</th><th>Résultat</th><th>Focus</th></tr>';
   for (const e of h.slice(-10).reverse()) {
     const d = new Date(e.date);
-    html += '<tr><td>' + d.toLocaleDateString('fr-FR') + ' ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) + '</td><td>' + (e.mode === 'lev' ? 'Lévitation' : 'Étude') + (e.demo ? ' (démo)' : '') + '</td><td>' + (e.mode === 'lev' ? 'palier ' + e.palier : e.drops + ' décrochages') + '</td><td>' + (e.focus === null ? '...' : e.focus + ' %') + '</td></tr>';
+    html += '<tr><td>' + d.toLocaleDateString('fr-FR') + ' ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) + '</td><td>' + (e.mode === 'lev' ? 'Lévitation' : e.mode === 'deep' ? 'Deep work' : 'Étude') + (e.demo ? ' (démo)' : '') + '</td><td>' + (e.mode === 'lev' ? 'palier ' + e.palier : e.mode === 'deep' ? e.focusMin + ' min focus' : e.drops + ' décrochages') + '</td><td>' + (e.focus === null ? '...' : e.focus + ' %') + '</td></tr>';
   }
   el('history').innerHTML = html + '</table>';
 }
@@ -446,6 +515,7 @@ function hudText() {
     ro = 'NIVEAU ' + f(engine.zs) + '\nθ ' + f(engine.bars.th) + '  α ' + f(engine.bars.al) + '  β ' + f(engine.bars.be);
     if (session && session.mode === 'lev') ro += '\nPALIER ' + session.palier + '  TENUE ' + session.hold.toFixed(0) + '/' + needHold(session.palier) + ' s';
     if (session && session.mode === 'etude') ro += '\nDÉCROCHAGES ' + session.drops;
+    if (session && session.mode === 'deep') ro += '\n' + (session.sub === 'ignite' ? 'ALLUMAGE ' + session.hold.toFixed(0) + '/8 s' : session.sub === 'reset' ? 'RECHARGE' : 'TRAVAIL') + '  DÉCROCHAGES ' + session.drops;
   }
   el('readout').textContent = ro;
   el('clock').textContent = session ? fmt(session.dur - (performance.now() - session.t0) / 1000) : '';
@@ -482,7 +552,7 @@ function draw() {
   g.strokeStyle = 'rgba(53,224,255,0.25)'; g.beginPath(); g.moveTo(cx, top); g.lineTo(cx, bot); g.stroke();
   for (let i = 0; i <= 10; i++) { const yy = bot - i / 10 * (bot - top); g.beginPath(); g.moveTo(cx - (i % 5 ? 5 : 11), yy); g.lineTo(cx + (i % 5 ? 5 : 11), yy); g.stroke(); }
   // ligne cible
-  if (session && session.mode === 'lev') {
+  if (session && (session.mode === 'lev' || session.sub === 'ignite')) {
     const ly = bot - Math.max(0.04, Math.min(0.96, 0.5 + session.thr / 5)) * (bot - top), fl = session.flash > 0;
     g.strokeStyle = fl ? '#ffffff' : '#ff9a3c'; g.lineWidth = fl ? 3 : 2; g.setLineDash([8, 6]); g.beginPath(); g.moveTo(cx - W * 0.36, ly); g.lineTo(cx + W * 0.36, ly); g.stroke(); g.setLineDash([]);
     g.fillStyle = '#ff9a3c'; g.font = '11px ui-monospace,Menlo,monospace'; g.textAlign = 'left'; g.fillText('LIGNE', cx + W * 0.36 - 34, ly - 6);
