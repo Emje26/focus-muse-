@@ -41,7 +41,7 @@ th,td{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left}
 </head>
 <body>
 <main>
-  <div class="top"><h1>Scanner frontal</h1><span class="mut">Muse 2 · version 6</span></div>
+  <div class="top"><h1>Scanner frontal</h1><span class="mut">Muse 2 · version 7</span></div>
 
   <div id="hud">
     <canvas id="cv"></canvas>
@@ -62,6 +62,7 @@ th,td{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left}
   <div class="row">
     <select id="selMode">
       <option value="lev">Lévitation : lève le point</option>
+      <option value="regard">Labo regard : 8 façons de fixer, laquelle gagne</option>
       <option value="labo">Labo : 10 min pour trouver ce qui allume ton focus</option>
       <option value="lecture">Lecture : 40 min de lecture suivie en direct</option>
       <option value="deep">Deep work : une session pilotée par ton signal</option>
@@ -362,9 +363,9 @@ const LINES = {
 
 // ---------- Séance ----------
 let session = null, audio = null;
-const DUR = { lev: [[3, '3 min'], [5, '5 min'], [10, '10 min']], deep: [[25, '25 min'], [40, '40 min'], [60, '1 h']], lecture: [[25, '25 min'], [40, '40 min'], [60, '1 h']], labo: [[10, '10 min']], etude: [[25, '25 min'], [45, '45 min'], [90, '1 h 30']] };
+const DUR = { lev: [[3, '3 min'], [5, '5 min'], [10, '10 min']], deep: [[25, '25 min'], [40, '40 min'], [60, '1 h']], lecture: [[25, '25 min'], [40, '40 min'], [60, '1 h']], labo: [[10, '10 min']], regard: [[10, '10 min']], etude: [[25, '25 min'], [45, '45 min'], [90, '1 h 30']] };
 function modeNow() { const v = el('selMode').value; return DUR[v] ? v : 'lev'; }
-function fillDur() { const m = modeNow(); el('selDur').innerHTML = DUR[m].map((d, i) => '<option value="' + d[0] + '"' + (i === 1 && m !== 'etude' && m !== 'labo' ? ' selected' : '') + '>' + d[1] + '</option>').join(''); }
+function fillDur() { const m = modeNow(); el('selDur').innerHTML = DUR[m].map((d, i) => '<option value="' + d[0] + '"' + (i === 1 && m !== 'etude' && m !== 'labo' && m !== 'regard' ? ' selected' : '') + '>' + d[1] + '</option>').join(''); }
 function startAudio() {
   try {
     const Ctx = window.AudioContext || window.webkitAudioContext; if (!Ctx) return;
@@ -404,13 +405,13 @@ function startSession() {
     clean: 0, total: 0, above: 0, st: {}, drops: 0, low: 0, inDrop: false, run: 0, bestRun: 0, laserT: 0, flash: 0,
     kind: mode === 'lecture' ? 'deep' : mode, reading: mode === 'lecture', pages: [], stalled: false, blink0: engine.blinks || 0,
     sub: mode === 'deep' ? 'ignite' : mode === 'lecture' ? 'work' : '', subT0: performance.now(), workT0: mode === 'lecture' ? performance.now() : 0, work: [], rebased: false, dropDelay: 8, alerts: [], roll: [], lastReset: -1e9, lastAdapt: performance.now(), resets: 0, stage: 0, bins: [], bin: { sum: 0, n: 0, tot: 0 } };
-  if (mode === 'labo') { session.kind = 'labo'; session.lab = makeLab(); session.dur = session.lab.steps.length * (LAB_REST + LAB_TASK) + 40; }
+  if (mode === 'labo' || mode === 'regard') { session.kind = 'labo'; session.lab = makeLab(mode); session.dur = session.lab.steps.length * (LAB_REST + LAB_TASK) + 40; }
   PTP_MAX = mode === 'lecture' ? 220 : 150; el('btnPage').style.display = mode === 'lecture' ? 'block' : 'none'; el('btnPage').textContent = 'Page tournée';
   startAudio();
   try { if (navigator.wakeLock && navigator.wakeLock.request) navigator.wakeLock.request('screen').catch(() => {}); } catch (e) {}
   el('btnStart').disabled = true; el('btnStop').disabled = false; el('selMode').disabled = true; el('selDur').disabled = true;
   el('results').innerHTML = '<span class="mut">Séance en cours.</span>';
-  tutorSay(mode === 'lev' ? 'Lève le point au-dessus de la ligne avec ta pensée, et tiens-le. Calcul, détail fixé, question précise : cherche ce qui le fait monter.' : mode === 'labo' ? 'Labo. Huit techniques, cinquante secondes chacune. Garde le regard sur le point tout le long. Je mesure laquelle fait monter ton signal.' : mode === 'lecture' ? 'Lecture. Ouvre ton livre et lis. Touche Page tournée à chaque page. Le son te suit, je parle seulement si tu décroches.' : mode === 'deep' ? 'Allumage. Fixe le point et lève-le au-dessus de la ligne, huit secondes. Ensuite tu travailles et le son te suit.' : 'Travaille. Pose le téléphone à côté. Je te préviens seulement si tu décroches.', true);
+  tutorSay(mode === 'lev' ? 'Lève le point au-dessus de la ligne avec ta pensée, et tiens-le. Calcul, détail fixé, question précise : cherche ce qui le fait monter.' : mode === 'regard' ? 'Labo regard. Huit façons de fixer, cinquante secondes chacune. Entre deux, laisse tes yeux se promener. Je mesure laquelle fait le plus monter ton signal.' : mode === 'labo' ? 'Labo. Huit techniques, cinquante secondes chacune. Garde le regard sur le point tout le long. Je mesure laquelle fait monter ton signal.' : mode === 'lecture' ? 'Lecture. Ouvre ton livre et lis. Touche Page tournée à chaque page. Le son te suit, je parle seulement si tu décroches.' : mode === 'deep' ? 'Allumage. Fixe le point et lève-le au-dessus de la ligne, huit secondes. Ensuite tu travailles et le son te suit.' : 'Travaille. Pose le téléphone à côté. Je te préviens seulement si tu décroches.', true);
 }
 function needHold(p) { return 8 + 4 * p; }
 function sessionTick() {
@@ -459,7 +460,21 @@ const LAB_STEPS = [
   ['Alphabet à l\'envers', 'Récite l\'alphabet à l\'envers dans ta tête, de Z à A, puis recommence.'],
   ['Compte avec consigne', 'Compte de cinquante à zéro et, à chaque chiffre, répète dans ta tête : je lis.']
 ];
-function makeLab() {
+const GAZE_STEPS = [
+  ['Point net, de près', 'Fixe le point sur l\'écran, bien net, sans le quitter.'],
+  ['Point fixe, vision floue', 'Fixe le point et laisse ta vision devenir floue, comme si tu regardais à travers.'],
+  ['Point au loin (faucon)', 'Lève les yeux et fixe un détail précis le plus loin possible dans la pièce.'],
+  ['Vision large', 'Fixe le point et élargis : perçois toute la pièce autour sans bouger les yeux.'],
+  ['Peu de clignements', 'Fixe le point et cligne le moins possible, sans forcer. Cligne si ça pique.'],
+  ['Regard un peu vers le haut', 'Fixe un point situé un peu au-dessus de l\'horizontale, tête droite.'],
+  ['Regard bas, yeux mi-clos', 'Baisse le regard vers le sol à un mètre devant toi, paupières à moitié fermées.'],
+  ['Micro-détail', 'Choisis le plus petit détail que tu peux voir, un grain, un pixel, et reste dessus.']
+];
+function makeLab(kind) {
+  if (kind === 'regard') {
+    const g = GAZE_STEPS.slice(); for (let i = g.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = g[i]; g[i] = g[j]; g[j] = t; }
+    return { gaze: true, steps: g, i: -1, phase: 'rest', t0: performance.now(), acc: { sum: 0, n: 0, tot: 0 }, rest: { sum: 0, n: 0 }, results: [] };
+  }
   const rest = LAB_STEPS.slice(1); for (let i = rest.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = rest[i]; rest[i] = rest[j]; rest[j] = t; }
   return { steps: [LAB_STEPS[0]].concat(rest), i: -1, phase: 'rest', t0: performance.now(), acc: { sum: 0, n: 0, tot: 0 }, rest: { sum: 0, n: 0 }, results: [] };
 }
@@ -479,7 +494,7 @@ function labTick(s, now) {
       const base = L.rest.n ? L.rest.sum / L.rest.n : 0;
       L.results.push({ name: L.steps[L.i][0], score: L.acc.n >= 20 ? L.acc.sum / L.acc.n - base : null, usable: L.acc.tot ? Math.round(100 * L.acc.n / L.acc.tot) : 0 });
       L.phase = 'rest'; L.t0 = now; L.rest = { sum: 0, n: 0 }; chime(440);
-      tutorSay(L.i + 1 < L.steps.length ? 'Relâche. Regard flou, ne fais rien.' : 'Terminé.', true);
+      tutorSay(L.i + 1 < L.steps.length ? (L.gaze ? 'Relâche. Laisse tes yeux se promener librement.' : 'Relâche. Regard flou, ne fais rien.') : 'Terminé.', true);
     }
   }
 }
@@ -548,7 +563,7 @@ function stopSession(aborted) {
 function renderResults(r) {
   const pc = v => v === null ? '...' : v + ' %';
   let html = '';
-  if (r.mode === 'labo') {
+  if (r.mode === 'labo' || r.mode === 'regard') {
     const rows = (r.lab || []).slice().sort((a, b) => (b.score === null ? -9 : b.score) - (a.score === null ? -9 : a.score));
     const mx = Math.max(0.5, ...rows.map(x => Math.abs(x.score || 0)));
     html += '<div>Ce qui allume ton signal, du plus fort au plus faible</div><table>';
@@ -579,7 +594,7 @@ function renderHistory() {
   let html = '<table><tr><th>Date</th><th>Mode</th><th>Résultat</th><th>Focus</th></tr>';
   for (const e of h.slice(-10).reverse()) {
     const d = new Date(e.date);
-    html += '<tr><td>' + d.toLocaleDateString('fr-FR') + ' ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) + '</td><td>' + (e.mode === 'lev' ? 'Lévitation' : e.mode === 'deep' ? 'Deep work' : e.mode === 'lecture' ? 'Lecture' : e.mode === 'labo' ? 'Labo' : 'Étude') + (e.demo ? ' (démo)' : '') + '</td><td>' + (e.mode === 'lev' ? 'palier ' + e.palier : e.mode === 'labo' ? ((e.lab || []).filter(x => x.score !== null).sort((a, b) => b.score - a.score)[0] || { name: '...' }).name : (e.mode === 'deep' || e.mode === 'lecture') ? e.focusMin + ' min focus' : e.drops + ' décrochages') + '</td><td>' + (e.focus === null ? '...' : e.focus + ' %') + '</td></tr>';
+    html += '<tr><td>' + d.toLocaleDateString('fr-FR') + ' ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) + '</td><td>' + (e.mode === 'lev' ? 'Lévitation' : e.mode === 'deep' ? 'Deep work' : e.mode === 'lecture' ? 'Lecture' : e.mode === 'labo' ? 'Labo' : e.mode === 'regard' ? 'Labo regard' : 'Étude') + (e.demo ? ' (démo)' : '') + '</td><td>' + (e.mode === 'lev' ? 'palier ' + e.palier : (e.mode === 'labo' || e.mode === 'regard') ? ((e.lab || []).filter(x => x.score !== null).sort((a, b) => b.score - a.score)[0] || { name: '...' }).name : (e.mode === 'deep' || e.mode === 'lecture') ? e.focusMin + ' min focus' : e.drops + ' décrochages') + '</td><td>' + (e.focus === null ? '...' : e.focus + ' %') + '</td></tr>';
   }
   el('history').innerHTML = html + '</table>';
 }
