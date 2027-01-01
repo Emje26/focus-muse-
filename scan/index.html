@@ -41,7 +41,7 @@ th,td{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left}
 </head>
 <body>
 <main>
-  <div class="top"><h1>Scanner frontal</h1><span class="mut">Muse 2 · version 9</span></div>
+  <div class="top"><h1>Scanner frontal</h1><span class="mut">Muse 2 · version 10</span></div>
 
   <div id="hud">
     <canvas id="cv"></canvas>
@@ -414,7 +414,7 @@ function startSession() {
   el('btnStart').disabled = true; el('btnStop').disabled = false; el('selMode').disabled = true; el('selDur').disabled = true;
   el('results').innerHTML = '<span class="mut">Séance en cours.</span>';
   session.obj = objNow();
-  tutorSay(mode === 'lev' ? (session.obj ? 'Ton objectif : ' + session.obj + '. Fixe le point. Rien d\'autre n\'existe. ' : '') + 'Lève le point au-dessus de la ligne avec ta pensée, et tiens-le. Calcul, détail fixé, question précise : cherche ce qui le fait monter.' : mode === 'finale' ? 'Finale. Tes trois meilleurs styles de regard, deux passages chacun. Je garde la moyenne des deux.' : mode === 'regard' ? 'Labo regard. Huit façons de fixer, cinquante secondes chacune. Entre deux, laisse tes yeux se promener. Je mesure laquelle fait le plus monter ton signal.' : mode === 'labo' ? 'Labo. Huit techniques, cinquante secondes chacune. Garde le regard sur le point tout le long. Je mesure laquelle fait monter ton signal.' : mode === 'lecture' ? 'Lecture. Ouvre ton livre et lis. Touche Page tournée à chaque page. Le son te suit, je parle seulement si tu décroches.' : mode === 'deep' ? 'Allumage. Fixe le point et lève-le au-dessus de la ligne, huit secondes. Ensuite tu travailles et le son te suit.' : 'Travaille. Pose le téléphone à côté. Je te préviens seulement si tu décroches.', true);
+  tutorSay(mode === 'lev' ? (session.obj ? 'Ton objectif : ' + session.obj + '. Fixe le point. Rien d\'autre n\'existe. ' : '') + 'Lève le point au-dessus de la ligne avec ta pensée, et tiens-le. Calcul, détail fixé, question précise : cherche ce qui le fait monter.' : mode === 'finale' ? 'Finale. Tes trois meilleurs styles de regard, deux passages chacun. Je garde la moyenne des deux.' : mode === 'regard' ? 'Labo regard. Huit façons de fixer, cinquante secondes chacune. Cligne normalement, toujours. Entre deux, laisse tes yeux se promener. Je mesure laquelle fait le plus monter ton signal.' : mode === 'labo' ? 'Labo. Huit techniques, cinquante secondes chacune. Garde le regard sur le point tout le long. Je mesure laquelle fait monter ton signal.' : mode === 'lecture' ? 'Lecture. Ouvre ton livre et lis. Touche Page tournée à chaque page. Le son te suit, je parle seulement si tu décroches.' : mode === 'deep' ? 'Allumage. Fixe le point et lève-le au-dessus de la ligne, huit secondes. Ensuite tu travailles et le son te suit.' : 'Travaille. Pose le téléphone à côté. Je te préviens seulement si tu décroches.', true);
 }
 function needHold(p) { return 8 + 4 * p; }
 function sessionTick() {
@@ -468,7 +468,7 @@ const GAZE_STEPS = [
   ['Point fixe, vision floue', 'Fixe le point et laisse ta vision devenir floue, comme si tu regardais à travers.'],
   ['Point au loin (faucon)', 'Lève les yeux et fixe un détail précis le plus loin possible dans la pièce.'],
   ['Vision large', 'Fixe le point et élargis : perçois toute la pièce autour sans bouger les yeux.'],
-  ['Peu de clignements', 'Fixe le point et cligne le moins possible, sans forcer. Cligne si ça pique.'],
+  ['Micro-détail au loin', 'Choisis un minuscule détail à plus de trois mètres et reste dessus. Cligne normalement.'],
   ['Regard un peu vers le haut', 'Fixe un point situé un peu au-dessus de l\'horizontale, tête droite.'],
   ['Regard bas, yeux mi-clos', 'Baisse le regard vers le sol à un mètre devant toi, paupières à moitié fermées.'],
   ['Micro-détail', 'Choisis le plus petit détail que tu peux voir, un grain, un pixel, et reste dessus.']
