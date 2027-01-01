@@ -41,7 +41,7 @@ th,td{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left}
 </head>
 <body>
 <main>
-  <div class="top"><h1>Scanner frontal</h1><span class="mut">Muse 2 · version 3</span></div>
+  <div class="top"><h1>Scanner frontal</h1><span class="mut">Muse 2 · version 4</span></div>
 
   <div id="hud">
     <canvas id="cv"></canvas>
@@ -174,8 +174,8 @@ function readFrame(frame, base) {
   return { ok: true, reason: '', idx, th: m('theta'), al: m('alpha'), be: m('beta'), side };
 }
 // Construit la référence à partir des trames propres du scan de départ.
-function buildBase(frames, emgs) {
-  if (frames.length < 24) return null;
+function buildBase(frames, emgs, minFrames) {
+  if (frames.length < (minFrames || 24)) return null;
   const idxs = frames.map(f => f.idx), med = median(idxs);
   return { med, spread: Math.max(0.18, madSpread(idxs, med)), th: median(frames.map(f => f.th)), al: median(frames.map(f => f.al)), be: median(frames.map(f => f.be)),
     emg: { AF7: median(emgs.AF7), AF8: median(emgs.AF8) } };
@@ -283,23 +283,25 @@ function stopDemo() { if (demoTimer) { clearInterval(demoTimer); demoTimer = nul
 const T_SCAN = 20;
 const engine = { phase: 'off', t0: 0, frames: [], emgs: { AF7: [], AF8: [] }, base: null, z: 0, zs: 0, hasZ: false, state: 'HORS LIGNE', clean: false, side: {}, bars: { th: 0, al: 0, be: 0 } };
 function startScan() {
-  engine.phase = 'scan'; engine.t0 = performance.now(); engine.frames = []; engine.emgs = { AF7: [], AF8: [] }; engine.base = null; engine.hasZ = false; engine.zs = 0;
+  engine.phase = 'scan'; engine.tries = 0; engine.t0 = performance.now(); engine.frames = []; engine.emgs = { AF7: [], AF8: [] }; engine.base = null; engine.hasZ = false; engine.zs = 0;
   el('btnStart').disabled = true; tutorSay('Scan du front : vingt secondes. Regarde le point.', true);
 }
 function engineTick() {
   if (!source || engine.phase === 'off') { engine.state = 'HORS LIGNE'; engine.clean = false; return; }
   const frame = {};
   for (const n of NAMES) frame[n] = chans[n].n >= N ? analyse(lastWindow(n, N)) : null;
-  const r = readFrame(frame, engine.base);
-  engine.side = r.side || {};
+  const keepPtp = PTP_MAX; if (engine.phase === 'scan') PTP_MAX = 260;
+  const r = readFrame(frame, engine.base); PTP_MAX = keepPtp;
+  engine.side = r.side || {}; engine.scanReason = r.reason;
   if (engine.phase === 'scan') {
     const el_s = (performance.now() - engine.t0) / 1000;
     if (r.ok && el_s > 2) { engine.frames.push(r); for (const n of ['AF7', 'AF8']) if (frame[n]) engine.emgs[n].push(frame[n].emg); }
     engine.state = r.ok || r.reason === 'attente' ? 'SCAN' : (r.reason === 'mouvement' ? 'PARASITE' : 'SIGNAL'); engine.clean = false;
     if (el_s >= T_SCAN) {
-      const b = buildBase(engine.frames, engine.emgs);
+      engine.tries = (engine.tries || 0) + 1;
+      const b = buildBase(engine.frames, engine.emgs, engine.tries >= 2 ? 8 : 24);
       if (b) { engine.base = b; engine.phase = 'live'; el('btnStart').disabled = false; tutorSay('Scan terminé. Je lis ton état en direct. Lance quand tu veux.', true); }
-      else { engine.t0 = performance.now(); engine.frames = []; engine.emgs = { AF7: [], AF8: [] }; tutorSay('Signal trop instable. Replace le bandeau, cheveux dégagés. Je recommence le scan.', true); }
+      else { engine.t0 = performance.now(); engine.frames = []; engine.emgs = { AF7: [], AF8: [] }; tutorSay(engine.scanReason === 'contact' || engine.scanReason === 'attente' ? 'Pas de contact sur le front. Plaque le bandeau sur la peau, cheveux dégagés. Je recommence.' : 'Trop de mouvement. Regarde un point fixe sans bouger pendant vingt secondes. Je recommence.', true); }
     }
     return;
   }
@@ -520,7 +522,7 @@ function hudText() {
   const st = engine.state, info = STATES[st] || STATES['SIGNAL'];
   const s = el('state'); s.textContent = st; s.style.color = info.c; el('analogy').textContent = info.t;
   let ro = '';
-  if (engine.phase === 'scan') ro = 'SCAN ' + Math.min(100, Math.round(100 * (performance.now() - engine.t0) / 1000 / T_SCAN)) + ' %';
+  if (engine.phase === 'scan') ro = 'SCAN ' + Math.min(100, Math.round(100 * (performance.now() - engine.t0) / 1000 / T_SCAN)) + ' %\nMESURES PROPRES ' + engine.frames.length + (engine.scanReason ? '\n' + (engine.scanReason === 'mouvement' ? 'MOUVEMENT' : engine.scanReason === 'tension' ? 'TENSION' : 'CONTACT FAIBLE') : '');
   else if (engine.phase === 'live') {
     const f = v => (v >= 0 ? '+' : '') + v.toFixed(1);
     ro = 'NIVEAU ' + f(engine.zs) + '\nθ ' + f(engine.bars.th) + '  α ' + f(engine.bars.al) + '  β ' + f(engine.bars.be);
